@@ -1,20 +1,20 @@
-package com.example.demo;
+package com.example.demo.shell;
 
+import com.example.demo.ilink.IlinkService;
+import com.example.demo.weather.WeatherService;
 import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 
-import java.io.IOException;
 import java.util.Scanner;
-import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 @Component
 @RequiredArgsConstructor
-public class CliCommands {
+public class CliShell {
 
     private static final String VERSION = "v1.0.0";
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
@@ -32,21 +32,12 @@ public class CliCommands {
             while (running) {
                 System.out.print("> ");
                 String input = scanner.nextLine().trim();
-                try {
-                    System.out.println(execute(input));
-                } catch (IOException e) {
-                    throw new RuntimeException(e);
-                } catch (ExecutionException e) {
-                    throw new RuntimeException(e);
-                } catch (InterruptedException e) {
-                    throw new RuntimeException(e);
-                }
+                System.out.println(execute(input));
             }
         });
     }
 
-    private String execute(String input) throws IOException, ExecutionException, InterruptedException {
-        // 拆分命令和参数：按第一个空格分割
+    private String execute(String input) {
         String[] parts = input.split(" ", 2);
         String command = parts[0];
         String args = parts.length > 1 ? parts[1] : "";
