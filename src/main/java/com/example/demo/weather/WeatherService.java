@@ -1,4 +1,4 @@
-package com.example.demo;
+package com.example.demo.weather;
 
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -44,7 +44,6 @@ public class WeatherService {
         }
     }
 
-    /** 提取 JSON 中指定 key 对应的字符串值，例如 "temp_C": "30" → 30 */
     private String extract(String source, String key) {
         int keyIdx = source.indexOf("\"" + key + "\"");
         if (keyIdx == -1) return "未知";
@@ -57,13 +56,9 @@ public class WeatherService {
         return source.substring(quoteStart + 1, quoteEnd);
     }
 
-    /** 提取天气描述，结构: "weatherDesc":[{"value":"晴"}] */
     private String extractWeatherDesc(String source) {
         int descIdx = source.indexOf("\"weatherDesc\"");
         if (descIdx == -1) return "未知";
-
-        int valueIdx = source.indexOf("\"value\"", descIdx);
-        if (valueIdx == -1) return "未知";
 
         return extract(source.substring(descIdx), "value");
     }
