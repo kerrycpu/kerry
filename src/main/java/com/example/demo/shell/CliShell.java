@@ -1,7 +1,7 @@
 package com.example.demo.shell;
 
 import com.example.demo.ilink.IlinkService;
-import com.example.demo.weather.WeatherService;
+import com.example.demo.service.weather.WeatherService;
 import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
@@ -12,6 +12,11 @@ import java.util.Scanner;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
+/**
+ * 应用启动后在后台运行的交互式命令行 Shell。
+ *
+ * <p>从标准输入读取命令，支持天气查询、iLink 联通测试等调试操作，不影响 Web 服务正常运行。</p>
+ */
 @Component
 @RequiredArgsConstructor
 public class CliShell {
@@ -23,6 +28,11 @@ public class CliShell {
     private final WeatherService weatherService;
     private final IlinkService ilinkService;
 
+    /**
+     * 应用就绪后启动 CLI 读取循环。
+     *
+     * <p>在独立线程中阻塞读取 {@code System.in}，直到用户输入 {@code exit} 或应用关闭。</p>
+     */
     @EventListener(ApplicationReadyEvent.class)
     public void start() {
         executor.submit(() -> {
@@ -59,6 +69,9 @@ public class CliShell {
         };
     }
 
+    /**
+     * 应用关闭时停止 CLI 线程池。
+     */
     @PreDestroy
     public void stop() {
         running = false;

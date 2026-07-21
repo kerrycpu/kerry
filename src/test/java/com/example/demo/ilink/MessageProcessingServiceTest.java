@@ -1,0 +1,158 @@
+package com.example.demo.ilink;
+
+import com.example.demo.agent.AgentDispatcher;
+import com.github.wechat.ilink.sdk.ILinkClient;
+import com.github.wechat.ilink.sdk.core.model.WeixinMessage;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+
+import java.io.IOException;
+import java.time.Duration;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+/**
+ * MessageProcessingService 消息异步提交与顺序处理测试。
+ */
+class MessageProcessingServiceTest {
+
+    private ExecutorService executor;
+
+    @AfterEach
+    void tearDown() {
+        if (executor != null) {
+            executor.shutdownNow();
+        }
+    }
+
+    /**
+     * submit 应立即返回而不等待业务处理完成。
+     */
+    @Test
+    void submitReturnsWithoutWaitingForBusinessProcessing() throws Exception {
+        executor = Executors.newSingleThreadExecutor();
+        AgentDispatcher dispatcher = mock(AgentDispatcher.class);
+        ILinkClient client = mock(ILinkClient.class);
+        CountDownLatch processingStarted = new CountDownLatch(1);
+        CountDownLatch releaseProcessing = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            processingStarted.countDown();
+            releaseProcessing.await(2, TimeUnit.SECONDS);
+            return null;
+        }).when(dispatcher).dispatch(any(), same(client));
+        MessageProcessingService service =
+                new MessageProcessingService(dispatcher, executor, 10);
+
+        assertTimeout(Duration.ofMillis(300),
+                () -> assertTrue(service.submit(message(1, "user"), client)));
+        assertTrue(processingStarted.await(1, TimeUnit.SECONDS));
+        releaseProcessing.countDown();
+    }
+
+    /**
+     * 同一用户消息应按提交顺序严格串行处理。
+     */
+    @Test
+    void sameUserMessagesRunStrictlyInSubmissionOrder() throws Exception {
+        executor = Executors.newFixedThreadPool(4);
+        AgentDispatcher dispatcher = mock(AgentDispatcher.class);
+        ILinkClient client = mock(ILinkClient.class);
+        CountDownLatch firstStarted = new CountDownLatch(1);
+        CountDownLatch releaseFirst = new CountDownLatch(1);
+        CountDownLatch secondFinished = new CountDownLatch(1);
+        List<Long> order = new CopyOnWriteArrayList<>();
+
+        doAnswer(invocation -> {
+            WeixinMessage message = invocation.getArgument(0);
+            order.add(message.getMessage_id());
+            if (message.getMessage_id() == 1L) {
+                firstStarted.countDown();
+                releaseFirst.await(2, TimeUnit.SECONDS);
+            } else {
+                secondFinished.countDown();
+            }
+            return null;
+        }).when(dispatcher).dispatch(any(), same(client));
+        MessageProcessingService service =
+                new MessageProcessingService(dispatcher, executor, 10);
+
+        assertTrue(service.submit(message(1, "same-user"), client));
+        assertTrue(firstStarted.await(1, TimeUnit.SECONDS));
+        assertTrue(service.submit(message(2, "same-user"), client));
+        assertFalse(secondFinished.await(150, TimeUnit.MILLISECONDS));
+
+        releaseFirst.countDown();
+        assertTrue(secondFinished.await(1, TimeUnit.SECONDS));
+        assertEquals(List.of(1L, 2L), order);
+    }
+
+    /**
+     * 不同用户消息可并发处理。
+     */
+    @Test
+    void differentUsersCanRunConcurrently() throws Exception {
+        executor = Executors.newFixedThreadPool(2);
+        AgentDispatcher dispatcher = mock(AgentDispatcher.class);
+        ILinkClient client = mock(ILinkClient.class);
+        CountDownLatch bothStarted = new CountDownLatch(2);
+        CountDownLatch release = new CountDownLatch(1);
+
+        doAnswer(invocation -> {
+            bothStarted.countDown();
+            release.await(2, TimeUnit.SECONDS);
+            return null;
+        }).when(dispatcher).dispatch(any(), same(client));
+        MessageProcessingService service =
+                new MessageProcessingService(dispatcher, executor, 10);
+
+        assertTrue(service.submit(message(1, "user-1"), client));
+        assertTrue(service.submit(message(2, "user-2"), client));
+        assertTrue(bothStarted.await(1, TimeUnit.SECONDS));
+        release.countDown();
+    }
+
+    /**
+     * 处理失败不应阻塞同一用户下一条消息。
+     */
+    @Test
+    void failureDoesNotBlockNextMessageFromSameUser() throws Exception {
+        executor = Executors.newFixedThreadPool(2);
+        AgentDispatcher dispatcher = mock(AgentDispatcher.class);
+        ILinkClient client = mock(ILinkClient.class);
+        AtomicInteger calls = new AtomicInteger();
+        CountDownLatch secondFinished = new CountDownLatch(1);
+
+        doAnswer(invocation -> {
+            if (calls.incrementAndGet() == 1) {
+                throw new IOException("first failed");
+            }
+            secondFinished.countDown();
+            return null;
+        }).when(dispatcher).dispatch(any(), same(client));
+        MessageProcessingService service =
+                new MessageProcessingService(dispatcher, executor, 10);
+
+        assertTrue(service.submit(message(1, "user"), client));
+        assertTrue(service.submit(message(2, "user"), client));
+
+        assertTrue(secondFinished.await(1, TimeUnit.SECONDS));
+        assertEquals(2, calls.get());
+        verify(client).sendText("user", "系统当前繁忙，请稍后重试");
+    }
+
+    private WeixinMessage message(long id, String userId) {
+        WeixinMessage message = new WeixinMessage();
+        message.setMessage_id(id);
+        message.setFrom_user_id(userId);
+        message.setCreate_time_ms(System.currentTimeMillis());
+        return message;
+    }
+}

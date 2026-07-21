@@ -1,8 +1,10 @@
 package com.example.demo.agent;
 
+import com.example.demo.agent.extraction.MessageExtractor;
+import com.example.demo.agent.extraction.MessageExtractor.ExtractedMessage;
+import com.example.demo.agent.extraction.MessageExtractor.VoiceInfo;
 import com.example.demo.agent.handler.MessageHandler;
 import com.github.wechat.ilink.sdk.ILinkClient;
-import com.github.wechat.ilink.sdk.core.model.MessageItem;
 import com.github.wechat.ilink.sdk.core.model.WeixinMessage;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -12,96 +14,90 @@ import java.io.IOException;
 import java.util.List;
 
 /**
- * Agent 调度中心——收到消息 → 找 handler → 处理 → 回复
+ * Agent 调度中心。
+ *
+ * <p>收到 SDK 消息后：</p>
+ * <ol>
+ *   <li>调用 {@link MessageExtractor} 提取文字/图片/语音</li>
+ *   <li>生成 displayText（供 Handler 匹配）</li>
+ *   <li>组装 {@link AgentContext}</li>
+ *   <li>遍历 {@link MessageHandler} 链，找到第一个命中者执行</li>
+ * </ol>
+ *
+ * <p>Handler 按 {@code @Order} 升序排列，
+ * 匹配后立即 {@code return}，不会继续遍历后续 Handler。</p>
  */
 @Slf4j
 @Component
 @RequiredArgsConstructor
 public class AgentDispatcher {
 
+    private final MessageExtractor messageExtractor;
+    /** Spring 自动收集所有 MessageHandler 实现，按 {@code @Order} 排序 */
     private final List<MessageHandler> handlers;
 
     /**
-     * 入口：SDK 收到消息后调这里
+     * SDK 消息入口。
+     *
+     * @param msg    SDK 封装的消息对象
+     * @param client iLink 客户端（用于回复）
+     * @throws IOException 提取或分发过程中 IO 失败时抛出
      */
     public void dispatch(WeixinMessage msg, ILinkClient client) throws IOException {
-        // 调试：打印消息结构
-        log.info("原始消息: msgType={}, items数量={}",
-                msg.getMessage_type(),
-                msg.getItem_list() != null ? msg.getItem_list().size() : 0);
-        if (msg.getItem_list() != null) {
-            for (int i = 0; i < msg.getItem_list().size(); i++) {
-                MessageItem item = msg.getItem_list().get(i);
-                log.info("  item[{}]: type={}, hasText={}, hasImage={}, hasFile={}, hasVoice={}, hasVideo={}",
-                        i, item.getType(),
-                        item.getText_item() != null,
-                        item.getImage_item() != null,
-                        item.getFile_item() != null,
-                        item.getVoice_item() != null,
-                        item.getVideo_item() != null);
-            }
+        // 1. 提取消息内容
+        ExtractedMessage extracted = messageExtractor.extract(msg, client);
+        String text = extracted.text();
+        byte[] imageBytes = extracted.imageBytes();
+        VoiceInfo voiceInfo = extracted.voiceInfo();
+
+        // 2. 微信自带语音识别结果直接当文字，省 ASR 调用
+        if (voiceInfo != null && voiceInfo.preRecognizedText() != null) {
+            text = (text != null && !text.isBlank())
+                    ? text + " " + voiceInfo.preRecognizedText()
+                    : voiceInfo.preRecognizedText();
+            voiceInfo = null;
         }
 
-        String text = extractText(msg);
-        byte[] imageBytes = extractImage(msg, client);
-        String fromUser = msg.getFrom_user_id();
-
-        // 文字和图片都没有才跳过
-        if ((text == null || text.isBlank()) && imageBytes == null) {
-            log.info("空消息，跳过。发送人: {}", fromUser);
+        // 3. 三样都空则跳过（空消息或纯表情）
+        byte[] voiceBytes = voiceInfo != null ? voiceInfo.bytes() : null;
+        if ((text == null || text.isBlank()) && imageBytes == null && voiceBytes == null) {
+            log.info("空消息，跳过。发送人: {}", msg.getFrom_user_id());
             return;
         }
 
-        // 纯图片消息给一个占位文本，让 handler 能匹配
-        String displayText = (text != null && !text.isBlank()) ? text : "[图片消息]";
+        // 4. 生成展示文本：有文字用文字，无文字用占位符让 Handler 能匹配
+        String displayText;
+        if (text != null && !text.isBlank()) {
+            displayText = text;
+        } else if (imageBytes != null) {
+            displayText = "[图片消息]";
+        } else {
+            displayText = "[语音消息]";
+        }
 
-        log.info("收到消息: [{}] {}，有图片: {}", fromUser, displayText, imageBytes != null);
+        // 5. 组装上下文
+        int encodeType = voiceInfo != null ? voiceInfo.encodeType() : 0;
+        int sampleRate = voiceInfo != null ? voiceInfo.sampleRate() : 8000;
+        AgentContext ctx = new AgentContext(msg.getFrom_user_id(), displayText, client,
+                imageBytes, voiceBytes, encodeType, sampleRate);
 
-        AgentContext ctx = new AgentContext(fromUser, displayText, client, imageBytes);
-
+        // 6. 责任链遍历：第一个 matches() 返回 true 的 Handler 执行后即停止
         for (MessageHandler handler : handlers) {
             if (handler.matches(displayText)) {
+                long started = System.nanoTime();
                 try {
                     handler.handle(ctx);
                 } catch (Exception e) {
                     log.error("handler 处理失败: {}", e.getMessage(), e);
                     ctx.reply("处理失败，请稍后重试");
+                } finally {
+                    log.info("LATENCY stage=handler handler={} handlerMs={}",
+                            handler.getClass().getSimpleName(),
+                            (System.nanoTime() - started) / 1_000_000);
                 }
                 return;
             }
         }
-    }
-
-    /** 提取第一条文本内容 */
-    private String extractText(WeixinMessage msg) {
-        List<MessageItem> items = msg.getItem_list();
-        if (items == null) return null;
-
-        for (MessageItem item : items) {
-            if (item.getText_item() != null) {
-                return item.getText_item().getText();
-            }
-        }
-        return null;
-    }
-
-    /** 从消息中下载第一个图片 */
-    private byte[] extractImage(WeixinMessage msg, ILinkClient client) {
-        List<MessageItem> items = msg.getItem_list();
-        if (items == null) return null;
-
-        for (MessageItem item : items) {
-            if (item.getImage_item() != null) {
-                try {
-                    log.info("下载图片...");
-                    return client.downloadImageFromMessageItem(item);
-                } catch (Exception e) {
-                    log.error("下载图片失败: {}", e.getMessage());
-                    return null;
-                }
-            }
-        }
-        return null;
     }
 
 }
