@@ -29,6 +29,7 @@ public class QrController {
      */
     @GetMapping("/qr")
     @ResponseBody
+    /** HTTP GET /qr → 此方法：从 IlinkService 取二维码内容 → 渲染 HTML 页面 */
     public String qr() {
         String content = ilinkService.getQrCodeContent();
         if (content == null || content.isBlank()) {

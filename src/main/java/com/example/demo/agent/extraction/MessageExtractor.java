@@ -26,6 +26,7 @@ public class MessageExtractor {
      * @param client iLink 客户端（用于下载媒体）
      * @return 提取结果（文字/图片/语音）
      */
+    /** AgentDispatcher → 此方法 → 从 SDK 消息中提取文字 + 下载图片 + 下载语音 */
     public ExtractedMessage extract(WeixinMessage msg, ILinkClient client) {
         long started = System.nanoTime();
 

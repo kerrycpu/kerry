@@ -91,6 +91,7 @@ public class ChatHandler implements MessageHandler {
      * @throws IOException 发送回复失败时抛出
      */
     @Override
+    /** AgentDispatcher → 此方法：检测图片/语音 → 走视觉模型/ASR → 调 LlmService.chat() → ReplyService 回复 */
     public void handle(AgentContext ctx) throws IOException {
         String userId = ctx.getFromUserId();
         String userMessage = ctx.getContent();
@@ -148,7 +149,7 @@ public class ChatHandler implements MessageHandler {
         try {
             String visualDesc = llmClient.call(
                     "请用不超过100个中文字符描述图片，覆盖关键文字、主要物体和场景。",
-                    ctx.getImageBytes());
+                    ctx.getImageBytes()).content();
             log.info("├─ [视觉模型] 完成 | {}字", visualDesc.length());
 
             boolean pureImage = userMessage.isBlank() || "[图片消息]".equals(userMessage);

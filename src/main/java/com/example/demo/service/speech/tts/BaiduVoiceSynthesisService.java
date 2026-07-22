@@ -35,6 +35,8 @@ public class BaiduVoiceSynthesisService implements VoiceSynthesisService {
      * {@inheritDoc}
      */
     @Override
+    /** ReplyService → 此方法 → POST 百度 text2audio → 返回 MP3 字节 */
+    /** ReplyService → 此方法 → POST 百度 /text2audio（aue=3 输出 MP3）→ 返回 MP3 字节 */
     public Optional<SynthesizedVoice> synthesize(String text, TtsOptions options) {
         if (text == null || text.isBlank()) return Optional.empty();
         if (!tokenProvider.isConfigured()) { log.warn("语音合成未配置"); return Optional.empty(); }

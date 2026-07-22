@@ -69,6 +69,22 @@ public class ToolRegistry {
         return sb.toString();
     }
 
+    /** 构建 OpenAI Function Calling 标准格式的 tools 数组 */
+    public List<Map<String, Object>> buildOpenAiTools(String userId, String userMessage) {
+        List<Map<String, Object>> list = new java.util.ArrayList<>();
+        for (Tool tool : tools.values()) {
+            if (userMessage == null || tool.supports(userId, userMessage)) {
+                Map<String, Object> fn = new LinkedHashMap<>();
+                fn.put("name", tool.name());
+                fn.put("description", tool.description());
+                Map<String, Object> params = tool.parameters();
+                if (params != null) fn.put("parameters", params);
+                list.add(Map.of("type", "function", "function", fn));
+            }
+        }
+        return list;
+    }
+
     /**
      * 执行指定工具。
      *
@@ -88,6 +104,7 @@ public class ToolRegistry {
      * @param input    工具参数
      * @return 执行结果，工具不存在则返回错误信息
      */
+    /** LlmService → 此方法 → 从 Map 取 Tool → tool.execute(userId, input) → 返回字符串结果 */
     public String execute(String toolName, String userId, String input) {
         Tool tool = tools.get(toolName);
         if (tool == null) {
@@ -119,11 +136,6 @@ public class ToolRegistry {
      * @param toolName 工具名称
      * @return 工具存在且 {@link Tool#directReply()} 为 true 时返回 true
      */
-    public boolean isDirectReply(String toolName) {
-        Tool tool = tools.get(toolName);
-        return tool != null && tool.directReply();
-    }
-
     /**
      * 判断工具是否支持处理该条用户消息。
      *

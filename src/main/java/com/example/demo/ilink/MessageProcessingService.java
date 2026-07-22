@@ -59,6 +59,10 @@ public class MessageProcessingService {
      * @param client 用于失败时向用户发送繁忙提示的 iLink 客户端
      * @return {@code true} 表示已成功入队；{@code false} 表示系统已达到待处理容量或提交失败
      */
+    /**
+     * SDK 回调 → 此方法 → 拿通行证(Semaphore) → 加入用户 CompletableFuture 链 → process()。
+     * 返回 false = 队列满，调用方应发"系统繁忙"。
+     */
     public boolean submit(WeixinMessage message, ILinkClient client) {
         if (!pendingSlots.tryAcquire()) {
             log.warn("LATENCY stage=queue_rejected userId={} messageId={} reason=capacity",
@@ -98,6 +102,7 @@ public class MessageProcessingService {
         }
     }
 
+    /** CompletableFuture 链 → 此方法（线程池执行）→ agentDispatcher.dispatch() 真正处理消息 */
     private void process(
             WeixinMessage message,
             ILinkClient client,

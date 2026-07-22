@@ -77,16 +77,6 @@ public class VoiceSetTool implements Tool {
     }
 
     /**
-     * {@inheritDoc}
-     *
-     * @return 工具结果可直接回复用户
-     */
-    @Override
-    public boolean directReply() {
-        return true;
-    }
-
-    /**
      * 判断用户消息是否为持久切换音色意图。
      *
      * @param userMessage 用户消息文本

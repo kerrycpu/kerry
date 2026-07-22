@@ -33,6 +33,7 @@ public class BaiduSpeechService implements SpeechService {
      * {@inheritDoc}
      */
     @Override
+    /** SpeechRecognitionTool → 此方法 → 微信编码转百度格式 → base64 编码语音 → POST 百度 server_api → 返回文字 */
     public String recognize(byte[] voiceBytes, int encodeType, int sampleRate) {
         if (!tokenProvider.isConfigured()) {
             log.warn("语音识别未配置");

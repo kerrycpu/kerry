@@ -11,6 +11,9 @@ import java.util.Optional;
  * @param preferVoice    是否优先以语音（MP3）回复
  * @param voiceOverride  临时指定音色；空表示使用用户默认音色
  */
+/**
+ * 语音回复选项：ChatHandler 发送回复前读取，决定是否优先语音和音色覆盖。
+ */
 public record VoiceReplyOptions(boolean preferVoice, Optional<VoiceProfile> voiceOverride) {
 
     /**

@@ -9,7 +9,7 @@ import java.util.Locale;
 import java.util.Set;
 
 /**
- * 天气查询工具，将 LLM 意图转发至 {@link WeatherService}。
+ * 天气查询 Tool：LLM 调用时调 WeatherService 查心知天气 API，结果回 LLM 组织自然语言。
  */
 @Component
 @RequiredArgsConstructor
@@ -42,6 +42,17 @@ public class WeatherTool implements Tool {
         return "查询指定城市的天气，输入城市名（如 北京、上海、Tokyo），返回温度、天气状况、湿度、风速";
     }
 
+    @Override
+    public java.util.Map<String, Object> parameters() {
+        return java.util.Map.of(
+            "type", "object",
+            "properties", java.util.Map.of(
+                "city", java.util.Map.of("type", "string", "description", "城市名称，如 北京、上海")
+            ),
+            "required", java.util.List.of("city")
+        );
+    }
+
     /**
      * 查询指定城市天气。
      *
@@ -51,16 +62,6 @@ public class WeatherTool implements Tool {
     @Override
     public String execute(String input) {
         return weatherService.getWeather(input.trim());
-    }
-
-    /**
-     * {@inheritDoc}
-     *
-     * @return 工具结果可直接回复用户
-     */
-    @Override
-    public boolean directReply() {
-        return true;
     }
 
     /**

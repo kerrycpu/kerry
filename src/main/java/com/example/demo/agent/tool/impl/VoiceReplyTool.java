@@ -18,6 +18,9 @@ import java.util.Optional;
  */
 @Component
 @RequiredArgsConstructor
+/**
+ * 语音回复标记 Tool：LLM 调用后 ChatHandler 在发送回复时优先走 TTS 合成 MP3。
+ */
 public class VoiceReplyTool implements Tool {
 
     private final ContextMemory contextMemory;

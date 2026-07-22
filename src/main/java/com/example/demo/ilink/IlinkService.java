@@ -30,6 +30,10 @@ import java.util.concurrent.TimeoutException;
 @Slf4j
 @Service
 @RequiredArgsConstructor
+/**
+ * iLink SDK 封装层：构建客户端、管理登录二维码、接收消息回调、断线重连。
+ * 消息到达后提交给 MessageProcessingService 异步处理，自己立刻返回接下一波。
+ */
 public class IlinkService {
 
     private final MessageProcessingService messageProcessingService;
@@ -136,7 +140,8 @@ public class IlinkService {
                 })
                 .onMessage(new OnMessageListener() {
                     @Override
-                    public void onMessages(List<WeixinMessage> messages) {
+                    /* 见类注释 */
+    public void onMessages(List<WeixinMessage> messages) {
                         for (WeixinMessage msg : messages) {
                             if (!messageProcessingService.submit(msg, client)) {
                                 try {

@@ -16,7 +16,8 @@ import java.util.List;
 /**
  * Agent 调度中心。
  *
- * <p>收到 SDK 消息后：</p>
+ * Agent 调度入口：从 SDK 提取消息 → 生成 displayText → 组装 AgentContext → 遍历 Handler 责任链匹配执行。
+ *
  * <ol>
  *   <li>调用 {@link MessageExtractor} 提取文字/图片/语音</li>
  *   <li>生成 displayText（供 Handler 匹配）</li>
@@ -43,6 +44,7 @@ public class AgentDispatcher {
      * @param client iLink 客户端（用于回复）
      * @throws IOException 提取或分发过程中 IO 失败时抛出
      */
+    /** IlinkService → MessageProcessingService → 此方法：提取消息 → 责任链匹配 Handler → 执行 */
     public void dispatch(WeixinMessage msg, ILinkClient client) throws IOException {
         // 1. 提取消息内容
         ExtractedMessage extracted = messageExtractor.extract(msg, client);

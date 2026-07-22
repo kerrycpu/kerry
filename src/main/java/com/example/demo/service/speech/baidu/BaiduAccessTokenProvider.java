@@ -43,6 +43,7 @@ public class BaiduAccessTokenProvider {
      * @return 可用的 access_token
      * @throws IllegalStateException 未配置 Key 或刷新失败时抛出
      */
+    /** ASR/TTS 调用前 → 此方法：用 API Key 换 token（缓存 30 天，过期前 60s 刷新） */
     public synchronized String getAccessToken() {
         if (!isConfigured()) {
             throw new IllegalStateException("百度语音 API 未配置");

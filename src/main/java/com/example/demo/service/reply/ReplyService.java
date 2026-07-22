@@ -55,6 +55,7 @@ public class ReplyService {
      * @param preferVoice true 时优先尝试 TTS（用户发语音或 Tool 标记语音回复）
      * @throws IOException 发送消息失败时抛出
      */
+    /** ChatHandler → 此方法 → preferVoice? 短→TTS合成MP3→sendFile，长→纯文字；TTS失败降级文字 */
     public void replyPreferringVoice(AgentContext ctx, String text, boolean preferVoice)
             throws IOException {
         replyPreferringVoice(ctx, text, preferVoice, Optional.empty());
@@ -69,6 +70,7 @@ public class ReplyService {
      * @param voiceOverride 本条消息临时指定音色（如「用女声告诉我…」），无则使用用户偏好
      * @throws IOException 发送消息失败时抛出
      */
+    /** ChatHandler → 此方法 → preferVoice? 短→TTS合成MP3→sendFile，长→纯文字；TTS失败降级文字 */
     public void replyPreferringVoice(
             AgentContext ctx, String text, boolean preferVoice, Optional<VoiceProfile> voiceOverride)
             throws IOException {

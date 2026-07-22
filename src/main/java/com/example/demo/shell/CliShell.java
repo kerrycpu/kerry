@@ -47,6 +47,7 @@ public class CliShell {
         });
     }
 
+    /** CLI 输入 → 此方法：split 命令和参数 → switch 分发 */
     private String execute(String input) {
         String[] parts = input.split(" ", 2);
         String command = parts[0];

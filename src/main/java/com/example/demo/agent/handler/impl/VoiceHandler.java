@@ -47,6 +47,7 @@ public class VoiceHandler implements MessageHandler {
      * @throws IOException 发送回复失败时抛出
      */
     @Override
+    /** AgentDispatcher → 此方法：检查媒体格式 → ASR 转文字 → LlmService.chat() → ReplyService 回复 */
     public void handle(AgentContext ctx) throws IOException {
         String arg = extractArg(ctx.getContent().trim());
         ctx.reply(voicePreferenceService.switchByKeyword(ctx.getFromUserId(), arg).message());

@@ -33,6 +33,7 @@ public class DefaultHandler implements MessageHandler {
      * @throws Exception 发送回复失败时抛出
      */
     @Override
+    /** 责任链兜底：永远匹配，回显原话 + 引导 help */
     public void handle(AgentContext ctx) throws Exception {
         ctx.reply("收到: " + ctx.getContent() + "\n输入 help 查看可用命令");
     }

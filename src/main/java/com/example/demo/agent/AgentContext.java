@@ -9,7 +9,8 @@ import java.io.IOException;
 /**
  * 消息上下文——将消息内容和回复能力捆绑后传给 Handler。
  *
- * <p>Handler 只和 {@code AgentContext} 交互，无需关心底层 SDK 细节。</p>
+ * 消息上下文：将 SDK 消息内容与回复能力捆绑为一个对象，Handler 只和它交互，无需关心 SDK 细节。
+ *
  */
 @Getter
 @Slf4j
@@ -77,6 +78,7 @@ public class AgentContext {
      * @param text 回复内容
      * @throws IOException 发送失败时抛出
      */
+    /** Handler → 此方法 → client.sendText() 发文字给微信用户 */
     public void reply(String text) throws IOException {
         long started = System.nanoTime();
         try {

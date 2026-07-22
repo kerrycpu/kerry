@@ -33,6 +33,7 @@ public class HelpHandler implements MessageHandler {
      * @throws Exception 发送回复失败时抛出
      */
     @Override
+    /** 匹配 "help" → 直接返回命令列表（不调 LLM） */
     public void handle(AgentContext ctx) throws Exception {
         ctx.reply("""
                 help       - 显示帮助

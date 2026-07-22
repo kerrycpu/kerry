@@ -72,6 +72,7 @@ public class DescribeImageTool implements Tool {
      * @return 图片描述；无图片或失败时返回提示信息
      */
     @Override
+    /** LlmService(ToolRegistry) → 此方法：从 ContextMemory 取暂存图片 → LlmClient(视觉模型) → 返回描述文字 */
     public String execute(String userId, String input) {
         String resolvedUserId = resolveUserId(userId, input);
         byte[] imageBytes = contextMemory.getPendingImageBytes(resolvedUserId);
@@ -82,7 +83,7 @@ public class DescribeImageTool implements Tool {
         log.info("视觉模型理解图片, userId={}, 大小={}KB", resolvedUserId, imageBytes.length / 1024);
         try {
             return llmClient.call("请用不超过300个中文字符描述图片，覆盖关键文字、主要物体和场景。",
-                    imageBytes);
+                    imageBytes).content();
         } catch (Exception e) {
             log.error("视觉模型调用失败: {}", e.getMessage());
             return "图片分析失败";

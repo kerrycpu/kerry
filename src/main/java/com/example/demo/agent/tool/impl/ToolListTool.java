@@ -55,16 +55,6 @@ public class ToolListTool implements Tool {
     }
 
     /**
-     * {@inheritDoc}
-     *
-     * @return 工具结果可直接回复用户
-     */
-    @Override
-    public boolean directReply() {
-        return true;
-    }
-
-    /**
      * 判断用户消息是否在询问 Tool 元信息。
      *
      * @param userMessage 用户消息文本

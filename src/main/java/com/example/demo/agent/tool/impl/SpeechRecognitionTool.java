@@ -13,6 +13,9 @@ import org.springframework.stereotype.Component;
 @Slf4j
 @Component
 @RequiredArgsConstructor
+/**
+ * 语音识别 Tool：LLM 调用时从 ContextMemory 取暂存语音，调 BaiduSpeechService 转文字返回。
+ */
 public class SpeechRecognitionTool implements Tool {
 
     private final ContextMemory contextMemory;
@@ -69,6 +72,7 @@ public class SpeechRecognitionTool implements Tool {
      * @return 识别出的文字；无语音或识别失败时返回提示信息
      */
     @Override
+    /** LlmService(ToolRegistry) → 此方法：从 ContextMemory 取暂存语音 → BaiduSpeechService → 返回识别文字 */
     public String execute(String userId, String input) {
         String resolvedUserId = resolveUserId(userId, input);
         byte[] voiceBytes = contextMemory.getPendingVoiceBytes(resolvedUserId);

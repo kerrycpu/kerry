@@ -75,16 +75,6 @@ public class VoiceRepeatTool implements Tool {
     }
 
     /**
-     * {@inheritDoc}
-     *
-     * @return 工具结果可直接回复用户
-     */
-    @Override
-    public boolean directReply() {
-        return true;
-    }
-
-    /**
      * 判断用户消息是否要求重复朗读上一轮回复。
      *
      * @param userMessage 用户消息文本

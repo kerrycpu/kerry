@@ -62,6 +62,7 @@ public class ContextMemory {
      * @param userMsg      用户消息文本
      * @param assistantMsg 助手回复文本
      */
+    /** LlmService → 此方法：存一轮用户-AI 对话，超量自动裁最旧的 */
     public synchronized void append(String userId, String userMsg, String assistantMsg) {
         long now = clock.millis();
         removeExpiredConversations(now);
@@ -189,6 +190,7 @@ public class ContextMemory {
      * @param userId 用户 ID
      * @return 最早暂存的图片；无暂存时返回 {@code null}
      */
+    /** ChatHandler → 此方法：取出暂存的图片视觉描述并删除（用于图文合并追问） */
     public PendingImage takePendingImage(String userId) {
         List<PendingImage> list = pendingImages.get(userId);
         if (list == null) return null;
@@ -235,6 +237,7 @@ public class ContextMemory {
      * @param imageBytes 图片字节；{@code null} 时不更新
      * @param voiceBytes 语音字节；{@code null} 时不更新
      */
+    /** ChatHandler → 此方法：暂存图片/语音字节供 Tool 取用 */
     public void savePendingMedia(String userId, byte[] imageBytes, byte[] voiceBytes) {
         if (imageBytes != null) pendingImageData.put(userId, imageBytes);
         if (voiceBytes != null) pendingVoiceData.put(userId, voiceBytes);
