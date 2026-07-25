@@ -3,6 +3,7 @@ package com.example.demo.agent.memory.h2;
 import com.example.demo.agent.memory.ConversationMessage;
 import com.example.demo.agent.memory.ConversationRepository;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
@@ -13,6 +14,7 @@ import java.util.List;
  */
 @Slf4j
 @Repository
+@ConditionalOnProperty(name = "agent.memory.backend", havingValue = "h2", matchIfMissing = true)
 public class H2ConversationRepository implements ConversationRepository {
 
     private final JdbcTemplate db;

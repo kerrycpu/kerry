@@ -37,7 +37,7 @@ class ConversationStorePersistenceTest {
                 """);
         repository = new H2ConversationRepository(jdbc);
         Clock clock = Clock.fixed(Instant.parse("2026-01-01T00:00:00Z"), ZoneOffset.UTC);
-        store = new ConversationStore(clock, Duration.ofHours(1), 100, repository);
+        store = new ConversationStore(clock, Duration.ofHours(1), 100, 100, 10, repository);
     }
 
     @Test
@@ -45,7 +45,7 @@ class ConversationStorePersistenceTest {
         store.append("user", "问题1", "回答1");
 
         ConversationStore restarted = new ConversationStore(
-                Clock.systemUTC(), Duration.ofHours(1), 100, repository);
+                Clock.systemUTC(), Duration.ofHours(1), 100, 100, 10, repository);
 
         String history = restarted.buildHistory("user");
         assertTrue(history.contains("问题1"));

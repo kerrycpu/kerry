@@ -58,8 +58,11 @@ public class ContextMemory {
             Clock clock,
             @Value("${agent.memory.ttl:PT2H}") Duration memoryTtl,
             @Value("${agent.memory.max-users:1000}") int maxUsers,
+            @Value("${agent.memory.storage-rounds:100}") int storageRounds,
+            @Value("${agent.memory.prompt-rounds:10}") int promptRounds,
             ConversationRepository conversationRepository) {
-        this.conversations = new ConversationStore(clock, memoryTtl, maxUsers, conversationRepository);
+        this.conversations = new ConversationStore(
+                clock, memoryTtl, maxUsers, storageRounds, promptRounds, conversationRepository);
         this.pendingImages = new PendingImageStore(clock, memoryTtl);
         this.pendingVoice = new PendingVoiceStore(clock, memoryTtl);
         this.pendingFiles = new PendingFileStore(clock, memoryTtl);
@@ -74,7 +77,7 @@ public class ContextMemory {
      * 单元测试用：不接入 H2。
      */
     public ContextMemory(Clock clock, Duration memoryTtl, int maxUsers) {
-        this.conversations = new ConversationStore(clock, memoryTtl, maxUsers, null);
+        this.conversations = new ConversationStore(clock, memoryTtl, maxUsers);
         this.pendingImages = new PendingImageStore(clock, memoryTtl);
         this.pendingVoice = new PendingVoiceStore(clock, memoryTtl);
         this.pendingFiles = new PendingFileStore(clock, memoryTtl);

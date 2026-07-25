@@ -35,3 +35,6 @@ build/
 ### 敏感信息 ###
 .env
 application-local.properties
+
+### 运行时数据 ###
+data/

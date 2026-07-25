@@ -20,10 +20,10 @@ import static org.junit.jupiter.api.Assertions.*;
 class ContextMemoryTest {
 
     /**
-     * 仅保留最近 10 轮对话。
+     * buildHistory 仅包含最近 prompt-rounds 轮（默认 10）。
      */
     @Test
-    void keepsOnlyLatestTenRounds() {
+    void buildHistory_limitsPromptRounds() {
         ContextMemory memory = memory(Duration.ofHours(1), 100);
 
         for (int i = 0; i < 12; i++) {

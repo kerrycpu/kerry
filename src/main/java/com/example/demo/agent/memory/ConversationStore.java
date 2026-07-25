@@ -10,10 +10,13 @@ import java.util.Map;
 
 /**
  * 对话历史存储：内存热缓存 + 持久化写穿（{@link ConversationRepository}）。
+ *
+ * <p>存储上限 {@code storageRounds}（默认 100 轮）；喂给 LLM 的上限 {@code promptRounds}（默认 10 轮）。</p>
  */
 final class ConversationStore {
 
-    private static final int MAX_ROUNDS = 10;
+    private static final int DEFAULT_STORAGE_ROUNDS = 100;
+    private static final int DEFAULT_PROMPT_ROUNDS = 10;
     /** 历史对话最高 token 估算值（中文约 1 字符 ≈ 1.5 token，取一半作为保守上限） */
     private static final int MAX_ESTIMATED_TOKENS = 8000;
 
@@ -21,20 +24,30 @@ final class ConversationStore {
     private final Clock clock;
     private final Duration memoryTtl;
     private final int maxUsers;
+    private final int storageRounds;
+    private final int promptRounds;
     private final ConversationRepository repository;
 
-    ConversationStore(Clock clock, Duration memoryTtl, int maxUsers, ConversationRepository repository) {
+    ConversationStore(
+            Clock clock,
+            Duration memoryTtl,
+            int maxUsers,
+            int storageRounds,
+            int promptRounds,
+            ConversationRepository repository) {
         this.clock = clock;
         this.memoryTtl = memoryTtl;
         this.maxUsers = maxUsers;
+        this.storageRounds = Math.max(storageRounds, 1);
+        this.promptRounds = Math.max(promptRounds, 1);
         this.repository = repository;
     }
 
     /**
-     * 测试用：不接入持久化。
+     * 测试用：不接入持久化，默认 storage=100、prompt=10。
      */
     ConversationStore(Clock clock, Duration memoryTtl, int maxUsers) {
-        this(clock, memoryTtl, maxUsers, null);
+        this(clock, memoryTtl, maxUsers, DEFAULT_STORAGE_ROUNDS, DEFAULT_PROMPT_ROUNDS, null);
     }
 
     synchronized void append(String userId, String userMsg, String assistantMsg) {
@@ -58,7 +71,7 @@ final class ConversationStore {
     }
 
     synchronized String buildHistory(String userId) {
-        List<Message> messages = resolveMessages(userId);
+        List<Message> messages = tailRounds(resolveMessages(userId), promptRounds);
         if (messages.isEmpty()) {
             return "";
         }
@@ -93,9 +106,17 @@ final class ConversationStore {
         if (repository == null) {
             return List.of();
         }
-        return repository.loadRecent(userId, MAX_ROUNDS).stream()
+        return repository.loadRecent(userId, storageRounds).stream()
                 .map(msg -> new Message(msg.role(), msg.content()))
                 .toList();
+    }
+
+    private static List<Message> tailRounds(List<Message> messages, int maxRounds) {
+        int maxMessages = Math.max(maxRounds, 1) * 2;
+        if (messages.size() <= maxMessages) {
+            return messages;
+        }
+        return messages.subList(messages.size() - maxMessages, messages.size());
     }
 
     private static String formatHistory(List<Message> messages) {
@@ -131,8 +152,8 @@ final class ConversationStore {
                 .ifPresent(store::remove);
     }
 
-    private static void trimHistory(List<Message> history) {
-        int maxMessages = MAX_ROUNDS * 2;
+    private void trimHistory(List<Message> history) {
+        int maxMessages = storageRounds * 2;
         while (history.size() > maxMessages) {
             history.remove(0);
             history.remove(0);
