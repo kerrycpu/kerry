@@ -1,7 +1,5 @@
 package com.example.demo.agent.memory;
 
-import com.example.demo.agent.memory.h2.TraceStore;
-
 import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -11,7 +9,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 对话历史存储：内存热缓存 + H2 持久化（重启后可恢复）。
+ * 对话历史存储：内存热缓存 + 持久化写穿（{@link ConversationRepository}）。
  */
 final class ConversationStore {
 
@@ -23,17 +21,17 @@ final class ConversationStore {
     private final Clock clock;
     private final Duration memoryTtl;
     private final int maxUsers;
-    private final TraceStore traceStore;
+    private final ConversationRepository repository;
 
-    ConversationStore(Clock clock, Duration memoryTtl, int maxUsers, TraceStore traceStore) {
+    ConversationStore(Clock clock, Duration memoryTtl, int maxUsers, ConversationRepository repository) {
         this.clock = clock;
         this.memoryTtl = memoryTtl;
         this.maxUsers = maxUsers;
-        this.traceStore = traceStore;
+        this.repository = repository;
     }
 
     /**
-     * 测试用：无 H2 持久化。
+     * 测试用：不接入持久化。
      */
     ConversationStore(Clock clock, Duration memoryTtl, int maxUsers) {
         this(clock, memoryTtl, maxUsers, null);
@@ -53,9 +51,9 @@ final class ConversationStore {
         trimHistory(history);
         store.put(userId, new Conversation(List.copyOf(history), now));
 
-        if (traceStore != null) {
-            traceStore.saveConversation(userId, "user", userMsg);
-            traceStore.saveConversation(userId, "assistant", assistantMsg);
+        if (repository != null) {
+            repository.append(userId, "user", userMsg);
+            repository.append(userId, "assistant", assistantMsg);
         }
     }
 
@@ -77,8 +75,8 @@ final class ConversationStore {
                 }
             }
         }
-        if (traceStore != null) {
-            return traceStore.getLastAssistantReply(userId);
+        if (repository != null) {
+            return repository.getLastAssistantReply(userId);
         }
         return "";
     }
@@ -92,10 +90,10 @@ final class ConversationStore {
         if (conversation != null && !conversation.messages().isEmpty()) {
             return conversation.messages();
         }
-        if (traceStore == null) {
+        if (repository == null) {
             return List.of();
         }
-        return traceStore.loadRecentMessages(userId, MAX_ROUNDS).stream()
+        return repository.loadRecent(userId, MAX_ROUNDS).stream()
                 .map(msg -> new Message(msg.role(), msg.content()))
                 .toList();
     }

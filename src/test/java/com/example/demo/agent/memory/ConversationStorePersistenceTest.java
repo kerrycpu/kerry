@@ -1,11 +1,10 @@
 package com.example.demo.agent.memory;
 
-import com.example.demo.agent.memory.h2.TraceStore;
+import com.example.demo.agent.memory.h2.H2ConversationRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
-import tools.jackson.databind.ObjectMapper;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -19,7 +18,7 @@ import static org.junit.jupiter.api.Assertions.*;
  */
 class ConversationStorePersistenceTest {
 
-    private TraceStore traceStore;
+    private H2ConversationRepository repository;
     private ConversationStore store;
 
     @BeforeEach
@@ -36,9 +35,9 @@ class ConversationStorePersistenceTest {
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 )
                 """);
-        traceStore = new TraceStore(jdbc, new ObjectMapper());
+        repository = new H2ConversationRepository(jdbc);
         Clock clock = Clock.fixed(Instant.parse("2026-01-01T00:00:00Z"), ZoneOffset.UTC);
-        store = new ConversationStore(clock, Duration.ofHours(1), 100, traceStore);
+        store = new ConversationStore(clock, Duration.ofHours(1), 100, repository);
     }
 
     @Test
@@ -46,7 +45,7 @@ class ConversationStorePersistenceTest {
         store.append("user", "问题1", "回答1");
 
         ConversationStore restarted = new ConversationStore(
-                Clock.systemUTC(), Duration.ofHours(1), 100, traceStore);
+                Clock.systemUTC(), Duration.ofHours(1), 100, repository);
 
         String history = restarted.buildHistory("user");
         assertTrue(history.contains("问题1"));

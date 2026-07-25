@@ -23,15 +23,6 @@ class TraceStoreTest {
                 "jdbc:h2:mem:trace_unit;DB_CLOSE_DELAY=-1", "sa", "");
         jdbc = new JdbcTemplate(ds);
         jdbc.execute("""
-                CREATE TABLE IF NOT EXISTS conversations (
-                    id BIGINT AUTO_INCREMENT PRIMARY KEY,
-                    user_id VARCHAR(128) NOT NULL,
-                    role VARCHAR(16) NOT NULL,
-                    content TEXT NOT NULL,
-                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-                )
-                """);
-        jdbc.execute("""
                 CREATE TABLE IF NOT EXISTS agent_trace_sessions (
                     id BIGINT AUTO_INCREMENT PRIMARY KEY,
                     user_id VARCHAR(128) NOT NULL,
@@ -46,18 +37,6 @@ class TraceStoreTest {
                 )
                 """);
         traceStore = new TraceStore(jdbc, new ObjectMapper());
-    }
-
-    @Test
-    void saveAndLoadConversation() {
-        traceStore.saveConversation("user-a", "user", "你好");
-        traceStore.saveConversation("user-a", "assistant", "你好！");
-
-        var messages = traceStore.loadRecentMessages("user-a", 5);
-        assertEquals(2, messages.size());
-        assertEquals("user", messages.getFirst().role());
-        assertEquals("assistant", messages.get(1).role());
-        assertEquals("你好！", traceStore.getLastAssistantReply("user-a"));
     }
 
     @Test

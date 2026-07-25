@@ -1,8 +1,7 @@
 package com.example.demo.agent.memory;
 
-import com.example.demo.agent.memory.h2.TraceStore;
-import com.example.demo.service.speech.voice.VoiceProfile;
 import com.github.wechat.ilink.sdk.ILinkClient;
+import com.example.demo.service.speech.voice.VoiceProfile;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -52,15 +51,15 @@ public class ContextMemory {
      * @param clock       系统时钟
      * @param memoryTtl   会话与暂存数据的过期时长
      * @param maxUsers    最大缓存用户数
-     * @param traceStore  H2 对话持久化（可为 null，仅测试）
+     * @param conversationRepository 对话持久化（H2 / Redis 等；测试可为 null）
      */
     @Autowired
     public ContextMemory(
             Clock clock,
             @Value("${agent.memory.ttl:PT2H}") Duration memoryTtl,
             @Value("${agent.memory.max-users:1000}") int maxUsers,
-            TraceStore traceStore) {
-        this.conversations = new ConversationStore(clock, memoryTtl, maxUsers, traceStore);
+            ConversationRepository conversationRepository) {
+        this.conversations = new ConversationStore(clock, memoryTtl, maxUsers, conversationRepository);
         this.pendingImages = new PendingImageStore(clock, memoryTtl);
         this.pendingVoice = new PendingVoiceStore(clock, memoryTtl);
         this.pendingFiles = new PendingFileStore(clock, memoryTtl);
