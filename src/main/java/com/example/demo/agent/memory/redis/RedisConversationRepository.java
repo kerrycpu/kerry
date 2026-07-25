@@ -82,11 +82,13 @@ public class RedisConversationRepository implements ConversationRepository {
 
     @Override
     public List<ConversationMessage> loadRecent(String userId, int maxRounds) {
+        String redisKey = key(userId);
         int limit = Math.max(maxRounds, 1) * 2;
-        List<String> raw = redis.opsForList().range(key(userId), -limit, -1);
+        List<String> raw = redis.opsForList().range(redisKey, -limit, -1);
         if (raw == null || raw.isEmpty()) {
             return List.of();
         }
+        refreshTtl(redisKey);
         List<ConversationMessage> messages = new ArrayList<>(raw.size());
         for (String item : raw) {
             StoredMessage stored = parse(item);
@@ -99,10 +101,12 @@ public class RedisConversationRepository implements ConversationRepository {
 
     @Override
     public String getLastAssistantReply(String userId) {
-        List<String> raw = redis.opsForList().range(key(userId), -maxStorageMessages, -1);
+        String redisKey = key(userId);
+        List<String> raw = redis.opsForList().range(redisKey, -maxStorageMessages, -1);
         if (raw == null || raw.isEmpty()) {
             return "";
         }
+        refreshTtl(redisKey);
         for (int i = raw.size() - 1; i >= 0; i--) {
             StoredMessage stored = parse(raw.get(i));
             if (stored != null && "assistant".equals(stored.role())) {
@@ -110,6 +114,10 @@ public class RedisConversationRepository implements ConversationRepository {
             }
         }
         return "";
+    }
+
+    private void refreshTtl(String redisKey) {
+        redis.expire(redisKey, ttl.toSeconds(), TimeUnit.SECONDS);
     }
 
     private StoredMessage parse(String json) {

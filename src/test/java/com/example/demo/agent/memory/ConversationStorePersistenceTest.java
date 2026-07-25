@@ -14,7 +14,7 @@ import java.time.ZoneOffset;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * 重启后会话应从 H2 恢复（内存为空时读库）。
+ * 持久化层为唯一读源：重启或新建 Store 后仍能从 H2 恢复。
  */
 class ConversationStorePersistenceTest {
 
@@ -50,5 +50,34 @@ class ConversationStorePersistenceTest {
         String history = restarted.buildHistory("user");
         assertTrue(history.contains("问题1"));
         assertTrue(history.contains("回答1"));
+    }
+
+    @Test
+    void buildHistory_readsRepositoryNotStaleMemory() {
+        for (int i = 0; i < 15; i++) {
+            store.append("user", "q-%02d".formatted(i), "a-%02d".formatted(i));
+        }
+
+        String history = store.buildHistory("user");
+        assertFalse(history.contains("q-00"));
+        assertFalse(history.contains("q-04"));
+        assertTrue(history.contains("q-05"));
+        assertTrue(history.contains("q-14"));
+        assertEquals(10, countUserLines(history));
+    }
+
+    @Test
+    void getLastAssistantReply_readsFromRepository() {
+        store.append("user", "问题", "最新回答");
+
+        assertEquals("最新回答", store.getLastAssistantReply("user"));
+
+        ConversationStore fresh = new ConversationStore(
+                Clock.systemUTC(), Duration.ofHours(1), 100, 100, 10, repository);
+        assertEquals("最新回答", fresh.getLastAssistantReply("user"));
+    }
+
+    private static int countUserLines(String history) {
+        return (history.length() - history.replace("user:", "").length()) / "user:".length();
     }
 }

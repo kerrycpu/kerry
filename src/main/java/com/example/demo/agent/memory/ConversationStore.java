@@ -9,7 +9,12 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 对话历史存储：内存热缓存 + 持久化写穿（{@link ConversationRepository}）。
+ * 对话历史存储。
+ *
+ * <ul>
+ *   <li>有 {@link ConversationRepository} 时：读写均以持久化层为准（Redis/H2），进程内不重复缓存对话</li>
+ *   <li>无 Repository 时（单元测试）：进程内 HashMap，受 storage/prompt 轮次与 TTL 约束</li>
+ * </ul>
  *
  * <p>存储上限 {@code storageRounds}（默认 100 轮）；喂给 LLM 的上限 {@code promptRounds}（默认 10 轮）。</p>
  */
@@ -27,6 +32,7 @@ final class ConversationStore {
     private final int storageRounds;
     private final int promptRounds;
     private final ConversationRepository repository;
+    private final boolean repositoryBacked;
 
     ConversationStore(
             Clock clock,
@@ -41,6 +47,7 @@ final class ConversationStore {
         this.storageRounds = Math.max(storageRounds, 1);
         this.promptRounds = Math.max(promptRounds, 1);
         this.repository = repository;
+        this.repositoryBacked = repository != null;
     }
 
     /**
@@ -51,6 +58,12 @@ final class ConversationStore {
     }
 
     synchronized void append(String userId, String userMsg, String assistantMsg) {
+        if (repositoryBacked) {
+            repository.append(userId, "user", userMsg);
+            repository.append(userId, "assistant", assistantMsg);
+            return;
+        }
+
         long now = clock.millis();
         removeExpired(now);
         Conversation current = store.get(userId);
@@ -63,15 +76,13 @@ final class ConversationStore {
         history.add(new Message("assistant", assistantMsg));
         trimHistory(history);
         store.put(userId, new Conversation(List.copyOf(history), now));
-
-        if (repository != null) {
-            repository.append(userId, "user", userMsg);
-            repository.append(userId, "assistant", assistantMsg);
-        }
     }
 
     synchronized String buildHistory(String userId) {
-        List<Message> messages = tailRounds(resolveMessages(userId), promptRounds);
+        List<Message> messages = repositoryBacked
+                ? loadFromRepository(userId, promptRounds)
+                : tailRounds(resolveMemoryMessages(userId), promptRounds);
+        messages = trimByTokens(messages);
         if (messages.isEmpty()) {
             return "";
         }
@@ -79,36 +90,40 @@ final class ConversationStore {
     }
 
     synchronized String getLastAssistantReply(String userId) {
-        Conversation conversation = activeConversation(userId);
-        if (conversation != null) {
-            for (int i = conversation.messages().size() - 1; i >= 0; i--) {
-                Message msg = conversation.messages().get(i);
-                if ("assistant".equals(msg.role())) {
-                    return msg.content();
-                }
-            }
-        }
-        if (repository != null) {
+        if (repositoryBacked) {
             return repository.getLastAssistantReply(userId);
+        }
+        Conversation conversation = activeConversation(userId);
+        if (conversation == null) {
+            return "";
+        }
+        for (int i = conversation.messages().size() - 1; i >= 0; i--) {
+            Message msg = conversation.messages().get(i);
+            if ("assistant".equals(msg.role())) {
+                return msg.content();
+            }
         }
         return "";
     }
 
     synchronized void cleanupExpired() {
-        removeExpired(clock.millis());
+        if (!repositoryBacked) {
+            removeExpired(clock.millis());
+        }
     }
 
-    private List<Message> resolveMessages(String userId) {
-        Conversation conversation = activeConversation(userId);
-        if (conversation != null && !conversation.messages().isEmpty()) {
-            return conversation.messages();
-        }
-        if (repository == null) {
-            return List.of();
-        }
-        return repository.loadRecent(userId, storageRounds).stream()
+    private List<Message> loadFromRepository(String userId, int maxRounds) {
+        return repository.loadRecent(userId, maxRounds).stream()
                 .map(msg -> new Message(msg.role(), msg.content()))
                 .toList();
+    }
+
+    private List<Message> resolveMemoryMessages(String userId) {
+        Conversation conversation = activeConversation(userId);
+        if (conversation == null || conversation.messages().isEmpty()) {
+            return List.of();
+        }
+        return conversation.messages();
     }
 
     private static List<Message> tailRounds(List<Message> messages, int maxRounds) {
@@ -117,6 +132,18 @@ final class ConversationStore {
             return messages;
         }
         return messages.subList(messages.size() - maxMessages, messages.size());
+    }
+
+    private static List<Message> trimByTokens(List<Message> messages) {
+        if (messages.isEmpty()) {
+            return messages;
+        }
+        List<Message> copy = new ArrayList<>(messages);
+        while (estimateTokens(copy) > MAX_ESTIMATED_TOKENS && copy.size() >= 2) {
+            copy.remove(0);
+            copy.remove(0);
+        }
+        return copy;
     }
 
     private static String formatHistory(List<Message> messages) {
