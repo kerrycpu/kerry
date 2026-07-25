@@ -2,6 +2,7 @@ package com.example.demo.agent.llm;
 
 import com.example.demo.agent.llm.LlmClient.LlmResponse;
 import com.example.demo.agent.memory.ContextMemory;
+import com.example.demo.agent.trace.AgentTraceRecorder;
 import com.example.demo.agent.tool.ToolRegistry;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -12,9 +13,6 @@ import java.util.Map;
 
 /**
  * LLM 编排层——标准 OpenAI Function Calling 循环。
- *
- * <p>工具定义通过请求体的 {@code tools} 数组传递，LLM 返回 {@code tool_calls} 指示调用。
- * 最多循环 5 轮，防止无限调用。</p>
  */
 @Slf4j
 @Service
@@ -24,24 +22,28 @@ public class LlmService {
 
     private final LlmClient llmClient;
     private final PromptBuilder promptBuilder;
-    private final ToolCallParser toolCallParser;
     private final ContextMemory contextMemory;
     private final ToolRegistry toolRegistry;
+    private final AgentTraceRecorder traceRecorder;
 
     public LlmService(LlmClient llmClient, PromptBuilder promptBuilder,
-                      ToolCallParser toolCallParser, ContextMemory contextMemory,
-                      ToolRegistry toolRegistry) {
+                      ContextMemory contextMemory, ToolRegistry toolRegistry,
+                      AgentTraceRecorder traceRecorder) {
         this.llmClient = llmClient;
         this.promptBuilder = promptBuilder;
-        this.toolCallParser = toolCallParser;
         this.contextMemory = contextMemory;
         this.toolRegistry = toolRegistry;
+        this.traceRecorder = traceRecorder;
     }
 
-    /** ChatHandler → 此方法 → 构建 tools 列表 → 循环调 LlmClient.call() → 解析 tool_calls → 执行 Tool → 回复 */
-    public ChatResult chat(String userId, String userMessage, byte[] imageBytes) {
+    public ChatResult chat(String userId, String userMessage) {
+        return chat(userId, userMessage, userMessage);
+    }
+
+    public ChatResult chat(String userId, String userMessage, String promptContent) {
         long totalStarted = System.nanoTime();
-        log.info("LLM 开始, userId={}, hasImage={}", userId, imageBytes != null);
+        log.info("LLM 开始, userId={}", userId);
+        traceRecorder.mark("llm");
 
         try {
             List<PromptBuilder.ToolResult> toolResults = new ArrayList<>();
@@ -49,74 +51,161 @@ public class LlmService {
             for (int round = 0; round < MAX_LOOPS; round++) {
                 long roundStarted = System.nanoTime();
                 log.info("第 {} 轮", round + 1);
+                traceRecorder.mark("llm");
 
-                // 构建 prompt + 工具列表
-                String prompt = promptBuilder.buildPrompt(userId, userMessage, toolResults);
-                List<Map<String, Object>> tools = toolRegistry.buildOpenAiTools(userId, userMessage);
+                String prompt = promptBuilder.buildPrompt(userId, promptContent, toolResults);
+                List<Map<String, Object>> tools = filterToolsAfterKaiqiu(
+                        toolRegistry.buildOpenAiTools(userId, userMessage), toolResults);
 
-                // 调用 LLM（带 tools 数组）
                 LlmResponse response;
                 try {
-                    response = (round == 0 && imageBytes != null)
-                            ? llmClient.call(prompt, imageBytes, tools)
-                            : llmClient.call(prompt, null, tools);
+                    response = llmClient.call(prompt, null, tools);
                 } finally {
                     log.info("LATENCY stage=llm_round round={} llmRoundMs={}",
                             round + 1, elapsed(roundStarted));
                 }
 
-                // 判断是否有 tool_calls
                 if (response.hasToolCalls()) {
-                    LlmClient.LlmResponse.ToolCall tc = response.toolCalls().get(0);
-                    String toolName = tc.name();
-                    String args = tc.arguments();
+                    for (LlmClient.LlmResponse.ToolCall tc : response.toolCalls()) {
+                        String toolName = tc.name();
+                        String args = tc.arguments();
 
-                    // 意图校验
-                    if (!toolRegistry.has(toolName)
-                            || !toolRegistry.supports(toolName, userId, userMessage)) {
-                        log.warn("拒绝不匹配的工具调用: tool={}", toolName);
-                        toolResults.add(new PromptBuilder.ToolResult(toolName, args,
-                                "调用被拒绝：该工具与当前消息不匹配"));
-                        continue;
+                        if (!toolRegistry.has(toolName)
+                                || !toolRegistry.supports(toolName, userId, userMessage)
+                                || isBlockedAfterKaiqiu(toolName, toolResults)) {
+                            log.warn("拒绝不匹配的工具调用: tool={}", toolName);
+                            traceRecorder.text("tool", toolName + " ✗");
+                            toolResults.add(new PromptBuilder.ToolResult(toolName, args,
+                                    "调用被拒绝：该工具与当前消息不匹配"));
+                            continue;
+                        }
+
+                        if (isDuplicateToolCall(toolResults, toolName, args)) {
+                            log.warn("跳过重复工具调用: tool={} args={}", toolName, args);
+                            traceRecorder.text("tool", toolName + "(重复)");
+                            appendDuplicateHint(toolResults, toolName, args);
+                            continue;
+                        }
+
+                        String result = toolRegistry.execute(toolName, userId, args);
+                        traceRecorder.tool(toolName, args, result);
+                        toolResults.add(new PromptBuilder.ToolResult(toolName, args, result));
+                        log.info("工具 {} 完成", toolName);
                     }
-
-                    String result = toolRegistry.execute(toolName, userId, args);
-                    toolResults.add(new PromptBuilder.ToolResult(toolName, args, result));
-                    log.info("工具 {} 完成，继续循环", toolName);
+                    log.info("本轮 {} 个工具执行完成，继续循环", response.toolCalls().size());
                 } else {
                     log.info("LLM 直接回复");
+                    traceRecorder.text("llm_reply", response.content());
                     contextMemory.append(userId, userMessage, response.content());
+                    traceRecorder.setFinalReply(response.content());
                     return ChatResult.success(response.content());
                 }
             }
 
-            // 强制作答
             log.warn("达到最大轮次");
+            traceRecorder.mark("llm_max");
             String finalPrompt = buildFinalPrompt(userMessage, toolResults);
             LlmResponse finalResp = llmClient.call(finalPrompt);
+            traceRecorder.text("llm_reply", finalResp.content());
             contextMemory.append(userId, userMessage, finalResp.content());
+            traceRecorder.setFinalReply(finalResp.content());
             return ChatResult.success(finalResp.content());
 
         } catch (Exception e) {
             log.error("LLM 处理失败: {}", e.getMessage(), e);
+            traceRecorder.fail(e.getMessage());
             return ChatResult.failure();
         } finally {
             log.info("LATENCY stage=llm_total llmTotalMs={}", elapsed(totalStarted));
         }
     }
 
+    private List<Map<String, Object>> filterToolsAfterKaiqiu(
+            List<Map<String, Object>> tools, List<PromptBuilder.ToolResult> toolResults) {
+        if (!hasSuccessfulKaiqiuResult(toolResults)) {
+            return tools;
+        }
+        return tools.stream()
+                .filter(tool -> !"web_search".equals(extractToolName(tool)))
+                .toList();
+    }
+
+    private static boolean isBlockedAfterKaiqiu(String toolName, List<PromptBuilder.ToolResult> toolResults) {
+        return "web_search".equals(toolName) && hasSuccessfulKaiqiuResult(toolResults);
+    }
+
+    private static boolean hasSuccessfulKaiqiuResult(List<PromptBuilder.ToolResult> toolResults) {
+        return toolResults.stream().anyMatch(tr ->
+                "kaiqiu".equals(tr.tool())
+                        && tr.result() != null
+                        && !tr.result().startsWith("错误")
+                        && !tr.result().startsWith("调用被拒绝"));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static String extractToolName(Map<String, Object> tool) {
+        Object fn = tool.get("function");
+        if (fn instanceof Map<?, ?> map) {
+            Object name = map.get("name");
+            return name == null ? "" : name.toString();
+        }
+        return "";
+    }
+
     private String buildFinalPrompt(String userMessage, List<PromptBuilder.ToolResult> results) {
         StringBuilder sb = new StringBuilder("用户问题：").append(userMessage).append("\n\n已获取信息：\n");
-        for (PromptBuilder.ToolResult tr : results)
+        for (PromptBuilder.ToolResult tr : results) {
             sb.append("- ").append(tr.tool()).append(": ").append(tr.result()).append("\n");
+        }
         sb.append("\n请根据以上信息用自然语言回复用户。");
         return sb.toString();
     }
 
-    private long elapsed(long startedNanos) { return (System.nanoTime() - startedNanos) / 1_000_000; }
+    private long elapsed(long startedNanos) {
+        return (System.nanoTime() - startedNanos) / 1_000_000;
+    }
+
+    private static boolean isDuplicateToolCall(
+            List<PromptBuilder.ToolResult> toolResults, String toolName, String args) {
+        String normalized = normalizeToolArgs(args);
+        return toolResults.stream().anyMatch(tr ->
+                toolName.equals(tr.tool()) && normalized.equals(normalizeToolArgs(tr.input())));
+    }
+
+    private static void appendDuplicateHint(
+            List<PromptBuilder.ToolResult> toolResults, String toolName, String args) {
+        String normalized = normalizeToolArgs(args);
+        boolean alreadyHinted = toolResults.stream().anyMatch(tr ->
+                toolName.equals(tr.tool())
+                        && normalized.equals(normalizeToolArgs(tr.input()))
+                        && tr.result().contains("请勿重复调用"));
+        if (alreadyHinted) {
+            return;
+        }
+        String previous = toolResults.stream()
+                .filter(tr -> toolName.equals(tr.tool())
+                        && normalized.equals(normalizeToolArgs(tr.input())))
+                .map(PromptBuilder.ToolResult::result)
+                .findFirst()
+                .orElse("");
+        toolResults.add(new PromptBuilder.ToolResult(toolName, args,
+                previous + "\n【请勿重复调用，请根据上述结果直接回复】"));
+    }
+
+    private static String normalizeToolArgs(String args) {
+        if (args == null) {
+            return "";
+        }
+        return args.replaceAll("\\s+", "");
+    }
 
     public record ChatResult(boolean success, String content) {
-        public static ChatResult success(String c) { return new ChatResult(true, c); }
-        public static ChatResult failure() { return new ChatResult(false, ""); }
+        public static ChatResult success(String content) {
+            return new ChatResult(true, content);
+        }
+
+        public static ChatResult failure() {
+            return new ChatResult(false, "");
+        }
     }
 }

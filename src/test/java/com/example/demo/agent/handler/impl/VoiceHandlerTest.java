@@ -43,7 +43,7 @@ class VoiceHandlerTest {
      */
     @Test
     void voiceCommand_listsProfiles() throws Exception {
-        handler.handle(new AgentContext("user", "voice", client, null, null, 0, 8000));
+        handler.handle(new AgentContext("user", "voice", client, null, null, 0, 8000, null, null, null));
         verify(client).sendText(eq("user"), contains("可选音色"));
     }
 
@@ -52,7 +52,7 @@ class VoiceHandlerTest {
      */
     @Test
     void voiceCommand_switchesProfile() throws Exception {
-        handler.handle(new AgentContext("user", "voice 女声", client, null, null, 0, 8000));
+        handler.handle(new AgentContext("user", "voice 女声", client, null, null, 0, 8000, null, null, null));
         verify(client).sendText(eq("user"), contains("度小美"));
     }
 

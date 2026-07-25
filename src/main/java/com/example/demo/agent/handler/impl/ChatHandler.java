@@ -2,251 +2,207 @@ package com.example.demo.agent.handler.impl;
 
 import com.example.demo.agent.AgentContext;
 import com.example.demo.agent.handler.MessageHandler;
-import com.example.demo.agent.llm.LlmClient;
+import com.example.demo.agent.handler.support.FileFlowService;
+import com.example.demo.agent.handler.support.ImageFlowService;
 import com.example.demo.agent.llm.LlmService;
 import com.example.demo.agent.llm.LlmService.ChatResult;
 import com.example.demo.agent.memory.ContextMemory;
-import com.example.demo.agent.memory.ContextMemory.PendingImage;
+import com.example.demo.agent.memory.PendingImage;
 import com.example.demo.agent.memory.VoiceReplyOptions;
+import com.example.demo.agent.trace.AgentTraceRecorder;
+import com.example.demo.service.file.SupportedFileTypes;
 import com.example.demo.service.reply.ReplyService;
 import com.example.demo.service.speech.voice.VoiceProfile;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.annotation.Order;
-import org.springframework.scheduling.TaskScheduler;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
-import java.time.Clock;
-import java.time.Duration;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
-import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ScheduledFuture;
 
-/**
- * 消息主处理器——所有非命令文本、图片、语音的统一入口。
- *
- * <p>语音回复与 TTS：由 LLM 调用 voice_reply / voice_repeat 等 Tool 标记，
- * ChatHandler 在 LLM 返回后统一由 {@link ReplyService} 合成 MP3。</p>
- */
 @Order(10)
 @Slf4j
 @Component
 public class ChatHandler implements MessageHandler {
 
     private final LlmService llmService;
-    private final LlmClient llmClient;
     private final ContextMemory contextMemory;
     private final ReplyService replyService;
-    private final TaskScheduler taskScheduler;
-    private final Clock clock;
-    private final Duration imageWait;
-    /** userId → (imageId → 超时任务) */
-    private final Map<String, Map<UUID, ScheduledFuture<?>>> imageTimeouts = new ConcurrentHashMap<>();
+    private final ImageFlowService imageFlowService;
+    private final FileFlowService fileFlowService;
+    private final int maxFileBytes;
+    private final AgentTraceRecorder traceRecorder;
 
-    /**
-     * 构造 ChatHandler，注入 LLM、记忆、回复与图片超时调度依赖。
-     *
-     * @param llmService    LLM 编排服务
-     * @param llmClient     LLM HTTP 客户端（视觉识图）
-     * @param contextMemory 会话与媒体暂存
-     * @param replyService  统一回复出口
-     * @param taskScheduler 图片超时任务调度器
-     * @param clock         系统时钟
-     * @param imageWait     纯图片暂存等待时长
-     */
-    public ChatHandler(LlmService llmService, LlmClient llmClient,
-                       ContextMemory contextMemory, ReplyService replyService,
-                       @Qualifier("agentTaskScheduler") TaskScheduler taskScheduler,
-                       Clock clock,
-                       @Value("${agent.image.wait:PT30S}") Duration imageWait) {
+    public ChatHandler(LlmService llmService, ContextMemory contextMemory,
+                       ReplyService replyService, ImageFlowService imageFlowService,
+                       FileFlowService fileFlowService,
+                       AgentTraceRecorder traceRecorder,
+                       @Value("${agent.file.max-bytes:10485760}") int maxFileBytes) {
         this.llmService = llmService;
-        this.llmClient = llmClient;
         this.contextMemory = contextMemory;
         this.replyService = replyService;
-        this.taskScheduler = taskScheduler;
-        this.clock = clock;
-        this.imageWait = imageWait;
+        this.imageFlowService = imageFlowService;
+        this.fileFlowService = fileFlowService;
+        this.traceRecorder = traceRecorder;
+        this.maxFileBytes = maxFileBytes;
     }
 
-    /**
-     * 匹配所有非空消息（含图片/语音占位符）。
-     *
-     * @param text 用户消息文本
-     * @return 非空且非空白时返回 true
-     */
     @Override
-    public boolean matches(String text) {
-        return text != null && !text.isBlank();
-    }
+    public boolean matches(String text) { return text != null && !text.isBlank(); }
 
-    /**
-     * 处理文本、语音或图文消息，调用 LLM 并发送回复。
-     *
-     * @param ctx 消息上下文
-     * @throws IOException 发送回复失败时抛出
-     */
     @Override
-    /** AgentDispatcher → 此方法：检测图片/语音 → 走视觉模型/ASR → 调 LlmService.chat() → ReplyService 回复 */
     public void handle(AgentContext ctx) throws IOException {
+        String userId = ctx.getFromUserId();
+        contextMemory.bindReplyClient(userId, ctx.getClient());
+        try {
+            handleMessage(ctx);
+        } finally {
+            contextMemory.unbindReplyClient(userId);
+        }
+    }
+
+    private void handleMessage(AgentContext ctx) throws IOException {
         String userId = ctx.getFromUserId();
         String userMessage = ctx.getContent();
 
-        if (ctx.hasImage()) {
-            onImage(ctx, userMessage);
-            return;
+        if (ctx.hasImage()) { onImage(ctx, userMessage); return; }
+
+        if (ctx.hasFile()) {
+            if (ctx.getFileBytes().length > maxFileBytes) {
+                traceRecorder.mark("file_reject");
+                ctx.reply("文件过大，最大支持 " + (maxFileBytes / 1024 / 1024) + "MB");
+                return;
+            }
+            String fileName = ctx.getFileName();
+            if (!SupportedFileTypes.isSupported(fileName)) {
+                traceRecorder.text("file", fileName + " ✗");
+                contextMemory.append(userId, "[文件消息]",
+                        "用户发送了一个不支持的文件：" + fileName);
+                ctx.reply("暂不支持该格式，目前支持 " + SupportedFileTypes.supportedDescription());
+                return;
+            }
+            contextMemory.savePendingFile(userId, ctx.getFileBytes(), fileName);
+            if (fileFlowService.isPureFileMessage(userMessage)) {
+                traceRecorder.mark("file_wait");
+                contextMemory.append(userId, "[文件消息]",
+                        "用户发送了一个文件：" + fileName + "（等待提问或超时总结）");
+                ctx.reply("文件已收到，" + fileFlowService.fileWait().toSeconds()
+                        + "秒内可提问，超时将自动总结");
+                fileFlowService.scheduleTimeout(userId, ctx.getClient(), fileName, ctx.getFileBytes());
+                return;
+            }
         }
 
         if (ctx.hasVoice()) {
-            contextMemory.savePendingMedia(userId, null, ctx.getVoiceBytes());
+            contextMemory.savePendingVoice(userId, ctx.getVoiceBytes(),
+                    ctx.getVoiceEncodeType(), ctx.getVoiceSampleRate());
             contextMemory.setVoiceReplyOptions(userId, VoiceReplyOptions.voiceInput());
         } else {
             contextMemory.clearPendingVoice(userId);
         }
 
-        cancelAllImageTimeouts(userId);
+        fileFlowService.cancelTimeout(userId);
+        imageFlowService.cancelAllTimeouts(userId);
         List<PendingImage> pendingImages = contextMemory.takeAllPendingImages(userId);
 
-        String fullPrompt = buildPrompt(ctx, pendingImages, userMessage);
-        ChatResult result = llmService.chat(userId, fullPrompt, null);
+        String promptContent = buildPromptContent(ctx, pendingImages, userMessage);
+        ChatResult result = llmService.chat(userId, userMessage, promptContent);
         String reply = result.success() ? result.content() : "AI 服务暂时不可用";
         sendReply(ctx, reply);
-    }
 
-    private String buildPrompt(AgentContext ctx, List<PendingImage> pendingImages, String userMessage) {
-        if (!pendingImages.isEmpty()) {
-            log.info("├─ [图文合并] {}张图 + 文字 → LLM", pendingImages.size());
-            return buildImageQuestionPrompt(pendingImages, userMessage);
+        if (!ctx.hasFile()) {
+            contextMemory.clearPendingFile(userId);
         }
-        if (isMediaMessage(ctx)) {
-            log.info("├─ [媒体消息] → LLM Tool Calling");
-            return buildMediaPrompt(ctx, userMessage);
-        }
-        log.info("├─ [纯文字] → LLM");
-        return userMessage;
-    }
-
-    private void sendReply(AgentContext ctx, String reply) throws IOException {
-        String userId = ctx.getFromUserId();
-        VoiceReplyOptions opts = contextMemory.takeVoiceReplyOptions(userId);
-        boolean preferVoice = opts != null && opts.preferVoice();
-        Optional<VoiceProfile> voiceOverride = opts != null ? opts.voiceOverride() : Optional.empty();
-        if (preferVoice) log.info("语音回复(Tool): voiceOverride={}", voiceOverride.map(VoiceProfile::describe).orElse("默认"));
-        replyService.replyPreferringVoice(ctx, reply, preferVoice, voiceOverride);
-        log.info("└─ 回复 {} 字 | 语音={}", reply.length(), preferVoice);
     }
 
     private void onImage(AgentContext ctx, String userMessage) throws IOException {
         String userId = ctx.getFromUserId();
         log.info("├─ [图片处理] {}KB", ctx.getImageBytes().length / 1024);
-
+        traceRecorder.mark("image");
         ctx.reply("图片已收到，正在分析，请稍候");
-
         try {
-            String visualDesc = llmClient.call(
-                    "请用不超过100个中文字符描述图片，覆盖关键文字、主要物体和场景。",
-                    ctx.getImageBytes()).content();
+            String visualDesc = imageFlowService.analyzeImage(ctx.getImageBytes());
             log.info("├─ [视觉模型] 完成 | {}字", visualDesc.length());
-
-            boolean pureImage = userMessage.isBlank() || "[图片消息]".equals(userMessage);
-            if (pureImage) {
-                PendingImage pending = contextMemory.savePendingImage(userId, visualDesc, ctx.getClient());
-                scheduleImageTimeout(userId, pending);
+            traceRecorder.text("vision", visualDesc);
+            if (imageFlowService.isPureImageMessage(userMessage)) {
+                traceRecorder.mark("image_wait");
+                PendingImage pending = imageFlowService.storePureImage(userId, visualDesc);
+                imageFlowService.scheduleTimeout(userId, pending, p -> {
+                    try { ctx.getClient().sendText(userId, "【图" + p.sequence() + "】分析结果\n" + p.visualDesc()); }
+                    catch (IOException e) { log.error("图片超时回复失败: {}", e.getMessage()); }
+                });
                 int waiting = contextMemory.countPendingImages(userId);
-                ctx.reply("图片" + pending.sequence() + "分析完成，"
-                        + imageWait.toSeconds() + "秒内可追问，超时将自动推送描述"
-                        + (waiting > 1 ? "（当前还有 " + waiting + " 张待问）" : ""));
-                log.info("└─ [图片暂存] 图片{} 等待追问 | 共{}张", pending.sequence(), waiting);
+                ctx.reply("图片" + pending.sequence() + "分析完成，" + imageFlowService.imageWait().toSeconds()
+                        + "秒内可追问，超时将自动推送描述" + (waiting > 1 ? "（当前还有 " + waiting + " 张待问）" : ""));
                 return;
             }
-
-            String fullPrompt = "用户发送了一张图片，视觉描述：\n"
-                    + visualDesc + "\n\n用户问题：" + userMessage;
-            ChatResult result = llmService.chat(userId, fullPrompt, null);
+            String prompt = imageFlowService.buildCombinedPrompt(visualDesc, userMessage);
+            traceRecorder.mark("image+text");
+            ChatResult result = llmService.chat(userId, userMessage, prompt);
             String reply = result.success() ? result.content() : "AI 服务暂时不可用";
             sendReply(ctx, reply);
-            log.info("└─ [图文当场回答] 回复 {} 字", reply.length());
-
         } catch (Exception e) {
             log.error("图片分析失败: {}", e.getMessage());
+            traceRecorder.fail("图片分析失败: " + e.getMessage());
             ctx.reply("图片分析失败，请稍后再试");
         }
     }
 
-    private void scheduleImageTimeout(String userId, PendingImage pending) {
-        ScheduledFuture<?> future = taskScheduler.schedule(
-                () -> onImageTimeout(userId, pending),
-                clock.instant().plus(imageWait));
-        imageTimeouts
-                .computeIfAbsent(userId, k -> new ConcurrentHashMap<>())
-                .put(pending.id(), future);
+    private String buildPromptContent(AgentContext ctx, List<PendingImage> pendingImages, String userMessage) {
+        if (!pendingImages.isEmpty()) {
+            log.info("├─ [图文合并] {}张图 + 文字 → LLM", pendingImages.size());
+            traceRecorder.mark("image+text");
+            return imageFlowService.buildMultiImagePrompt(pendingImages, userMessage);
+        }
+        if (ctx.hasFile() || contextMemory.hasPendingFile(ctx.getFromUserId())) {
+            log.info("├─ [文件消息] → LLM Tool Calling");
+            traceRecorder.mark("file+text");
+            String fileName = ctx.hasFile() ? ctx.getFileName() : contextMemory.getPendingFileName(ctx.getFromUserId());
+            return fileFlowService.buildFilePrompt(fileName, userMessage);
+        }
+        if (ctx.hasVoice()) {
+            log.info("├─ [媒体消息] → LLM Tool Calling");
+            traceRecorder.mark("voice");
+            return buildMediaPrompt(ctx, userMessage);
+        }
+        log.info("├─ [纯文字] → LLM");
+        traceRecorder.mark("text");
+        return userMessage;
     }
 
-    private void onImageTimeout(String userId, PendingImage expected) {
-        removeTimeoutHandle(userId, expected.id());
-        PendingImage pending = contextMemory.takePendingImage(userId, expected.id());
-        if (pending == null) {
-            log.info("├─ [图片超时] 图片{} 已被消费，跳过", expected.sequence());
-            return;
+    private void sendReply(AgentContext ctx, String reply) throws IOException {
+        String userId = ctx.getFromUserId();
+        ContextMemory.OutboundFile outFile = contextMemory.takeOutboundFile(userId);
+        if (outFile != null) {
+            ctx.getClient().sendFile(userId, outFile.bytes(), outFile.fileName(), "文件");
+            log.info("├─ [发送文件] {}KB file={}", outFile.bytes().length / 1024, outFile.fileName());
+            traceRecorder.text("file", outFile.fileName());
         }
 
-        log.info("├─ [图片超时] user={} 图片{}", userId, pending.sequence());
-        try {
-            pending.client().sendText(userId,
-                    "【图" + pending.sequence() + "】分析结果\n" + pending.visualDesc());
-        } catch (IOException e) {
-            log.error("图片超时回复失败: {}", e.getMessage());
+        List<byte[]> generatedImages = contextMemory.takeOutboundImages(userId);
+        if (generatedImages != null) {
+            for (int i = 0; i < generatedImages.size(); i++) {
+                byte[] img = generatedImages.get(i);
+                String filename = generatedImages.size() == 1 ? "generated.png" : "generated-" + (i + 1) + ".png";
+                ctx.getClient().sendImage(userId, img, filename, "");
+                log.info("├─ [发送图片] {}KB file={}", img.length / 1024, filename);
+                traceRecorder.text("image", filename);
+            }
         }
-    }
-
-    private void cancelAllImageTimeouts(String userId) {
-        Map<UUID, ScheduledFuture<?>> timeouts = imageTimeouts.remove(userId);
-        if (timeouts == null) return;
-        timeouts.values().forEach(future -> future.cancel(false));
-    }
-
-    private void removeTimeoutHandle(String userId, UUID imageId) {
-        Map<UUID, ScheduledFuture<?>> timeouts = imageTimeouts.get(userId);
-        if (timeouts == null) return;
-        timeouts.remove(imageId);
-        if (timeouts.isEmpty()) imageTimeouts.remove(userId);
-    }
-
-    private String buildImageQuestionPrompt(List<PendingImage> images, String userMessage) {
-        if (images.size() == 1) {
-            PendingImage image = images.get(0);
-            return "用户发送了一张图片，视觉描述：\n"
-                    + image.visualDesc() + "\n\n用户问题：" + userMessage;
-        }
-        StringBuilder sb = new StringBuilder("用户同时发送了").append(images.size()).append("张图片\n\n");
-        for (PendingImage image : images) {
-            sb.append("【图").append(image.sequence()).append("】\n")
-                    .append(image.visualDesc()).append("\n\n");
-        }
-        sb.append("用户问题：").append(userMessage);
-        return sb.toString();
-    }
-
-    private boolean isMediaMessage(AgentContext ctx) {
-        return ctx.hasImage() || ctx.hasVoice();
+        VoiceReplyOptions opts = contextMemory.takeVoiceReplyOptions(userId);
+        boolean preferVoice = opts != null && opts.preferVoice();
+        Optional<VoiceProfile> voiceOverride = opts != null ? opts.voiceOverride() : Optional.empty();
+        replyService.replyPreferringVoice(ctx, reply, preferVoice, voiceOverride);
+        log.info("└─ 回复 {} 字 | 语音={}", reply.length(), preferVoice);
     }
 
     private String buildMediaPrompt(AgentContext ctx, String userMessage) {
         StringBuilder sb = new StringBuilder();
-        if (ctx.hasImage()) {
-            sb.append("用户发送了一张图片，请先调用 describe_image(userId:")
-                    .append(ctx.getFromUserId()).append(") 理解内容。");
-        }
-        if (ctx.hasVoice()) {
-            sb.append("用户发送了语音，请先调用 speech_recognition(userId:")
-                    .append(ctx.getFromUserId()).append(") 转文字。");
-        }
-        if (!userMessage.isBlank() && !"[图片消息]".equals(userMessage)
-                && !"[语音消息]".equals(userMessage)) {
+        sb.append("用户发送了语音，请先调用 speech_recognition(userId:")
+                .append(ctx.getFromUserId()).append(") 转文字。");
+        if (!userMessage.isBlank() && !"[语音消息]".equals(userMessage)) {
             sb.append("\n用户附带文字：").append(userMessage);
         }
         return sb.toString();

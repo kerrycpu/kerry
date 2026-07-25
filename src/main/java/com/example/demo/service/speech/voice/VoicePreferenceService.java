@@ -8,7 +8,7 @@ import java.util.Optional;
 /**
  * 用户 TTS 音色偏好的业务门面。
  *
- * <p>供 {@code VoiceHandler}、{@code voice_set} / {@code voice_list} 等 Tool 调用，
+ * <p>供 {@code VoiceHandler}、{@code voice} Tool 调用，
  * 负责读写偏好、格式化列表与切换反馈文案。</p>
  */
 @Service
@@ -82,7 +82,7 @@ public class VoicePreferenceService {
     }
 
     /**
-     * 持久保存用户音色（供 voice_set Tool 调用）。
+     * 持久保存用户音色（供 voice Tool action=set 调用）。
      *
      * @param userId  微信用户 id
      * @param profile 要保存的音色

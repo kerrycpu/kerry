@@ -6,6 +6,7 @@ import com.example.demo.service.speech.tts.TtsOptions;
 import com.example.demo.service.speech.voice.VoicePreferenceResolver;
 import com.example.demo.service.speech.voice.VoiceProfile;
 import com.example.demo.service.speech.tts.VoiceSynthesisService;
+import com.github.wechat.ilink.sdk.ILinkClient;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -74,19 +75,44 @@ public class ReplyService {
     public void replyPreferringVoice(
             AgentContext ctx, String text, boolean preferVoice, Optional<VoiceProfile> voiceOverride)
             throws IOException {
+        replyPreferringVoice(ctx.getFromUserId(), ctx.getClient(), text, preferVoice, voiceOverride);
+    }
+
+    /**
+     * 通过指定 iLink 客户端发送回复（供异步 outbound 延迟文字使用）。
+     *
+     * @param userId        用户 ID
+     * @param client        iLink 客户端
+     * @param text          LLM 回复文字
+     * @param preferVoice   true 时优先尝试 TTS
+     * @param voiceOverride 本条消息临时指定音色
+     * @throws IOException 发送消息失败时抛出
+     */
+    public void replyPreferringVoice(
+            String userId, ILinkClient client, String text,
+            boolean preferVoice, Optional<VoiceProfile> voiceOverride)
+            throws IOException {
         if (preferVoice && shouldReplyWithVoice(text)) {
-            TtsOptions options = voicePreferenceResolver.toTtsOptions(ctx.getFromUserId(), voiceOverride);
+            TtsOptions options = voicePreferenceResolver.toTtsOptions(userId, voiceOverride);
             var voice = voiceSynthesisService.synthesize(text, options);
             if (voice.isPresent()) {
-                sendAsFile(ctx, voice.get());
-                if (textFallback) ctx.reply(text);
+                sendAsFile(userId, client, voice.get());
+                if (textFallback) {
+                    client.sendText(userId, text);
+                }
                 return;
             }
             log.warn("语音合成失败，改发文字");
         } else if (preferVoice && text != null && text.length() > maxVoiceChars) {
             log.info("回复 {} 字，超过 {} 字上限，改发文字", text.length(), maxVoiceChars);
         }
-        ctx.reply(text);
+        long started = System.nanoTime();
+        try {
+            client.sendText(userId, text);
+        } finally {
+            log.info("LATENCY stage=wechat_reply replyMs={} textLength={}",
+                    (System.nanoTime() - started) / 1_000_000, text == null ? 0 : text.length());
+        }
     }
 
     /** 判断是否满足语音回复条件（开关、非空、未超长）。 */
@@ -103,10 +129,13 @@ public class ReplyService {
      * @throws IOException 发送失败时抛出
      */
     private void sendAsFile(AgentContext ctx, SynthesizedVoice voice) throws IOException {
+        sendAsFile(ctx.getFromUserId(), ctx.getClient(), voice);
+    }
+
+    private void sendAsFile(String userId, ILinkClient client, SynthesizedVoice voice) throws IOException {
         long started = System.nanoTime();
         try {
-            ctx.getClient().sendFile(ctx.getFromUserId(), voice.bytes(),
-                    voice.fileName(), "语音回复");
+            client.sendFile(userId, voice.bytes(), voice.fileName(), "语音回复");
         } finally {
             log.info("LATENCY stage=wechat_audio_file replyMs={} audioBytes={}",
                     (System.nanoTime() - started) / 1_000_000, voice.bytes().length);

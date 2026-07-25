@@ -5,6 +5,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestTemplate;
 import org.springframework.web.util.UriComponentsBuilder;
 import tools.jackson.databind.JsonNode;
@@ -92,10 +93,25 @@ public class WeatherService {
         }
 
         log.info("查询天气：{}", normalizedCity);
+        String result = fetchFromApi(normalizedCity);
+        if (isCityNotFound(result)) {
+            String fallback = fallbackCityName(normalizedCity);
+            if (fallback != null) {
+                log.info("天气查询 fallback：{} → {}", normalizedCity, fallback);
+                result = fetchFromApi(fallback);
+            }
+        }
+        if (!isCityNotFound(result) && !result.startsWith("错误：")) {
+            putCache(normalizedCity, result);
+        }
+        return result;
+    }
+
+    private String fetchFromApi(String city) {
         try {
             URI uri = UriComponentsBuilder.fromUriString(API_URL)
                     .queryParam("key", apiKey)
-                    .queryParam("location", normalizedCity)
+                    .queryParam("location", city)
                     .queryParam("language", "zh-Hans")
                     .queryParam("unit", "c")
                     .build()
@@ -111,14 +127,39 @@ public class WeatherService {
                         (System.nanoTime() - httpStarted) / 1_000_000);
             }
 
-            String result = parseWeather(json);
-            putCache(normalizedCity, result);
-            return result;
+            return parseWeather(json);
 
+        } catch (HttpClientErrorException.NotFound e) {
+            log.error("查询天气失败：NotFound");
+            return cityNotFoundMessage(city);
         } catch (Exception e) {
             log.error("查询天气失败：{}", e.getClass().getSimpleName());
             return "错误：天气服务暂时不可用，请稍后重试";
         }
+    }
+
+    private static boolean isCityNotFound(String result) {
+        return result != null && result.startsWith("错误：找不到城市");
+    }
+
+    private static String cityNotFoundMessage(String city) {
+        return "错误：找不到城市「" + city + "」，可尝试单独区名（如「余杭」）或上级市名（如「杭州」）";
+    }
+
+    /**
+     * 「杭州余杭」→「余杭」等：去掉常见双字市名前缀后再查。
+     */
+    static String fallbackCityName(String city) {
+        if (city == null || city.length() < 4) {
+            return null;
+        }
+        String[] triplePrefixes = {"哈尔滨", "石家庄", "乌鲁木齐", "呼和浩特"};
+        for (String prefix : triplePrefixes) {
+            if (city.startsWith(prefix) && city.length() > prefix.length()) {
+                return city.substring(prefix.length());
+            }
+        }
+        return city.substring(2);
     }
 
     /**

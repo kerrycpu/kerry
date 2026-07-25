@@ -1,80 +1,100 @@
 package com.example.demo.agent.memory;
 
+import com.example.demo.agent.memory.h2.TraceStore;
+import com.example.demo.service.speech.voice.VoiceProfile;
 import com.github.wechat.ilink.sdk.ILinkClient;
-import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 import java.time.Clock;
 import java.time.Duration;
-import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.HashMap;
-import java.util.Iterator;
 import java.util.List;
-import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * 会话与媒体暂存内存：维护对话历史、图片视觉描述、原始媒体字节及 TTS 选项。
+ * 会话与媒体暂存门面：委托给各专用 Store，对外 API 保持不变。
  *
- * <p>供 {@link com.example.demo.agent.llm.LlmService} 读取历史、
- * {@link com.example.demo.agent.handler.impl.ChatHandler} 管理图片超时，
- * 以及各 Tool 访问暂存媒体。</p>
+ * <p>职责划分：</p>
+ * <ul>
+ *   <li>{@link ConversationStore} — 对话历史</li>
+ *   <li>{@link PendingImageStore} — 纯图视觉描述暂存</li>
+ *   <li>{@link PendingVoiceStore} — 语音字节暂存（供 ASR Tool）</li>
+ *   <li>{@link PendingFileStore} — 用户上传文件暂存（供 file_read Tool）</li>
+ *   <li>{@link VoiceReplyOptionsStore} — TTS 回复标记</li>
+ *   <li>{@link OutboundImageStore} — 待发送图片字节 fallback 暂存</li>
+ *   <li>{@link OutboundFileStore} — file_write 待发送文件暂存</li>
+ *   <li>{@link ReplyClientStore} — 本轮消息 iLink 客户端（异步生图发送）</li>
+ *   <li>{@link DeferredReplyStore} — 异步 outbound 期间延迟的文字回复</li>
+ * </ul>
  */
-@Slf4j
 @Component
 public class ContextMemory {
 
-    private static final int MAX_ROUNDS = 10;
-
-    private final Map<String, Conversation> store = new HashMap<>();
-    /** 每用户可暂存多张图片的描述，按到达顺序编号 */
-    private final Map<String, List<PendingImage>> pendingImages = new ConcurrentHashMap<>();
-    private final Map<String, byte[]> pendingImageData = new ConcurrentHashMap<>();
-    private final Map<String, byte[]> pendingVoiceData = new ConcurrentHashMap<>();
-    private final Map<String, VoiceReplyOptions> pendingVoiceReply = new ConcurrentHashMap<>();
-    private final Clock clock;
-    private final Duration memoryTtl;
-    private final int maxUsers;
+    private final ConversationStore conversations;
+    private final PendingImageStore pendingImages;
+    private final PendingVoiceStore pendingVoice;
+    private final PendingFileStore pendingFiles;
+    private final VoiceReplyOptionsStore voiceReplyOptions;
+    private final OutboundImageStore outboundImages;
+    private final OutboundFileStore outboundFiles;
+    private final ReplyClientStore replyClients;
+    private final DeferredReplyStore deferredReplies;
+    private final Set<String> outboundInFlight = ConcurrentHashMap.newKeySet();
 
     /**
-     * 构造会话内存组件。
+     * 构造会话内存门面并初始化各 Store。
      *
-     * @param clock     系统时钟，用于 TTL 判断
-     * @param memoryTtl 会话与暂存数据的过期时长
-     * @param maxUsers  最大缓存用户数，超出时淘汰最久未访问会话
+     * @param clock       系统时钟
+     * @param memoryTtl   会话与暂存数据的过期时长
+     * @param maxUsers    最大缓存用户数
+     * @param traceStore  H2 对话持久化（可为 null，仅测试）
      */
-    public ContextMemory(Clock clock,
+    @Autowired
+    public ContextMemory(
+            Clock clock,
             @Value("${agent.memory.ttl:PT2H}") Duration memoryTtl,
-            @Value("${agent.memory.max-users:1000}") int maxUsers) {
-        this.clock = clock;
-        this.memoryTtl = memoryTtl;
-        this.maxUsers = maxUsers;
+            @Value("${agent.memory.max-users:1000}") int maxUsers,
+            TraceStore traceStore) {
+        this.conversations = new ConversationStore(clock, memoryTtl, maxUsers, traceStore);
+        this.pendingImages = new PendingImageStore(clock, memoryTtl);
+        this.pendingVoice = new PendingVoiceStore(clock, memoryTtl);
+        this.pendingFiles = new PendingFileStore(clock, memoryTtl);
+        this.voiceReplyOptions = new VoiceReplyOptionsStore(clock, memoryTtl);
+        this.outboundImages = new OutboundImageStore(clock, memoryTtl);
+        this.outboundFiles = new OutboundFileStore(clock, memoryTtl);
+        this.replyClients = new ReplyClientStore();
+        this.deferredReplies = new DeferredReplyStore();
     }
 
     /**
-     * 追加一轮 user/assistant 对话到历史，超出轮次上限时丢弃最早消息。
+     * 单元测试用：不接入 H2。
+     */
+    public ContextMemory(Clock clock, Duration memoryTtl, int maxUsers) {
+        this.conversations = new ConversationStore(clock, memoryTtl, maxUsers, null);
+        this.pendingImages = new PendingImageStore(clock, memoryTtl);
+        this.pendingVoice = new PendingVoiceStore(clock, memoryTtl);
+        this.pendingFiles = new PendingFileStore(clock, memoryTtl);
+        this.voiceReplyOptions = new VoiceReplyOptionsStore(clock, memoryTtl);
+        this.outboundImages = new OutboundImageStore(clock, memoryTtl);
+        this.outboundFiles = new OutboundFileStore(clock, memoryTtl);
+        this.replyClients = new ReplyClientStore();
+        this.deferredReplies = new DeferredReplyStore();
+    }
+
+    /**
+     * 追加一轮 user/assistant 对话到历史。
      *
      * @param userId       用户 ID
      * @param userMsg      用户消息文本
      * @param assistantMsg 助手回复文本
      */
-    /** LlmService → 此方法：存一轮用户-AI 对话，超量自动裁最旧的 */
-    public synchronized void append(String userId, String userMsg, String assistantMsg) {
-        long now = clock.millis();
-        removeExpiredConversations(now);
-        Conversation current = store.get(userId);
-        if (current == null && store.size() >= maxUsers) removeOldestConversation();
-        List<Message> history = current == null ? new ArrayList<>()
-                : new ArrayList<>(current.messages());
-        history.add(new Message("user", userMsg));
-        history.add(new Message("assistant", assistantMsg));
-        int maxMessages = MAX_ROUNDS * 2;
-        while (history.size() > maxMessages) { history.remove(0); history.remove(0); }
-        store.put(userId, new Conversation(List.copyOf(history), now));
+    public void append(String userId, String userMsg, String assistantMsg) {
+        conversations.append(userId, userMsg, assistantMsg);
     }
 
     /**
@@ -83,55 +103,38 @@ public class ContextMemory {
      * @param userId 用户 ID
      * @return 对话历史文本；无历史或已过期时返回空字符串
      */
-    public synchronized String buildHistory(String userId) {
-        Conversation c = store.get(userId);
-        if (c == null) return "";
-        long now = clock.millis();
-        if (isExpired(c.lastAccessMillis(), now)) { store.remove(userId); return ""; }
-        store.put(userId, c.touch(now));
-        StringBuilder sb = new StringBuilder("对话历史：\n");
-        for (Message msg : c.messages()) sb.append(msg.role()).append(": ").append(msg.content()).append("\n");
-        return sb.toString();
+    public String buildHistory(String userId) {
+        return conversations.buildHistory(userId);
     }
 
     /**
-     * 取上一轮助手回复文字（用于 voice_repeat 朗读）。
+     * 取上一轮助手回复文字（用于 voice repeat 朗读）。
      *
      * @param userId 用户 ID
      * @return 最近一条 assistant 消息；无历史时返回空字符串
      */
-    public synchronized String getLastAssistantReply(String userId) {
-        Conversation c = store.get(userId);
-        if (c == null) return "";
-        long now = clock.millis();
-        if (isExpired(c.lastAccessMillis(), now)) { store.remove(userId); return ""; }
-        for (int i = c.messages().size() - 1; i >= 0; i--) {
-            Message msg = c.messages().get(i);
-            if ("assistant".equals(msg.role())) return msg.content();
-        }
-        return "";
+    public String getLastAssistantReply(String userId) {
+        return conversations.getLastAssistantReply(userId);
     }
 
     /**
-     * 标记本轮 LLM 回复完成后需 TTS（由 voice_reply / voice_repeat 等 Tool 设置）。
+     * 标记本轮 LLM 回复完成后需 TTS。
      *
      * @param userId  用户 ID
      * @param options TTS 选项；{@code null} 时不写入
      */
     public void setVoiceReplyOptions(String userId, VoiceReplyOptions options) {
-        if (userId != null && options != null) {
-            pendingVoiceReply.put(userId, options);
-        }
+        voiceReplyOptions.set(userId, options);
     }
 
     /**
-     * 取出并清除本轮 TTS 选项（ChatHandler 发送前调用）。
+     * 取出并清除本轮 TTS 选项。
      *
      * @param userId 用户 ID
      * @return 已设置的 TTS 选项；未设置时返回 {@code null}
      */
     public VoiceReplyOptions takeVoiceReplyOptions(String userId) {
-        return userId == null ? null : pendingVoiceReply.remove(userId);
+        return voiceReplyOptions.take(userId);
     }
 
     /**
@@ -139,21 +142,10 @@ public class ContextMemory {
      *
      * @param userId     用户 ID
      * @param visualDesc 视觉模型生成的图片描述
-     * @param client     iLink 客户端，供超时任务发送回复
      * @return 新创建的暂存图片记录
      */
-    public PendingImage savePendingImage(String userId, String visualDesc, ILinkClient client) {
-        removeExpiredPendingImages(clock.millis());
-        List<PendingImage> list = pendingImages.computeIfAbsent(userId, k -> new ArrayList<>());
-        synchronized (list) {
-            int sequence = list.size() + 1;
-            PendingImage pending = new PendingImage(
-                    UUID.randomUUID(), sequence, visualDesc, client, clock.millis());
-            list.add(pending);
-            log.info(">>> [暂存] {} | 图片{} | id={} | {}字",
-                    userId, sequence, pending.id(), visualDesc.length());
-            return pending;
-        }
+    public PendingImage savePendingImage(String userId, String visualDesc) {
+        return pendingImages.save(userId, visualDesc);
     }
 
     /**
@@ -163,11 +155,7 @@ public class ContextMemory {
      * @return 暂存图片数量
      */
     public int countPendingImages(String userId) {
-        List<PendingImage> list = pendingImages.get(userId);
-        if (list == null) return 0;
-        synchronized (list) {
-            return list.size();
-        }
+        return pendingImages.count(userId);
     }
 
     /**
@@ -177,32 +165,7 @@ public class ContextMemory {
      * @return 暂存图片列表；无暂存时返回空列表
      */
     public List<PendingImage> takeAllPendingImages(String userId) {
-        List<PendingImage> list = pendingImages.remove(userId);
-        if (list == null || list.isEmpty()) return List.of();
-        synchronized (list) {
-            return List.copyOf(list);
-        }
-    }
-
-    /**
-     * 取出最早一张暂存图片。
-     *
-     * @param userId 用户 ID
-     * @return 最早暂存的图片；无暂存时返回 {@code null}
-     */
-    /** ChatHandler → 此方法：取出暂存的图片视觉描述并删除（用于图文合并追问） */
-    public PendingImage takePendingImage(String userId) {
-        List<PendingImage> list = pendingImages.get(userId);
-        if (list == null) return null;
-        synchronized (list) {
-            if (list.isEmpty()) {
-                pendingImages.remove(userId, list);
-                return null;
-            }
-            PendingImage pending = list.remove(0);
-            if (list.isEmpty()) pendingImages.remove(userId, list);
-            return pending;
-        }
+        return pendingImages.takeAll(userId);
     }
 
     /**
@@ -213,60 +176,29 @@ public class ContextMemory {
      * @return 匹配的图片记录；不存在或已被消费时返回 {@code null}
      */
     public PendingImage takePendingImage(String userId, UUID expectedId) {
-        List<PendingImage> list = pendingImages.get(userId);
-        if (list == null) return null;
-        synchronized (list) {
-            for (Iterator<PendingImage> it = list.iterator(); it.hasNext(); ) {
-                PendingImage pending = it.next();
-                if (pending.id().equals(expectedId)) {
-                    it.remove();
-                    if (list.isEmpty()) pendingImages.remove(userId, list);
-                    return pending;
-                }
-            }
-        }
-        return null;
-    }
-
-    // ==================== 暂存媒体（供 Tool 调用） ====================
-
-    /**
-     * 暂存原始图片或语音字节，供 Tool 调用时读取。
-     *
-     * @param userId     用户 ID
-     * @param imageBytes 图片字节；{@code null} 时不更新
-     * @param voiceBytes 语音字节；{@code null} 时不更新
-     */
-    /** ChatHandler → 此方法：暂存图片/语音字节供 Tool 取用 */
-    public void savePendingMedia(String userId, byte[] imageBytes, byte[] voiceBytes) {
-        if (imageBytes != null) pendingImageData.put(userId, imageBytes);
-        if (voiceBytes != null) pendingVoiceData.put(userId, voiceBytes);
+        return pendingImages.takeById(userId, expectedId);
     }
 
     /**
-     * 获取暂存的图片字节。
+     * 暂存原始语音字节及编码参数，供 ASR Tool 读取。
      *
-     * @param userId 用户 ID
-     * @return 图片字节；无暂存时返回 {@code null}
+     * @param userId      用户 ID
+     * @param voiceBytes  语音字节
+     * @param encodeType  微信编码：0=AMR, 1=SILK, 2=PCM
+     * @param sampleRate  采样率（Hz）
      */
-    public byte[] getPendingImageBytes(String userId) { return pendingImageData.get(userId); }
+    public void savePendingVoice(String userId, byte[] voiceBytes, int encodeType, int sampleRate) {
+        pendingVoice.savePendingVoice(userId, voiceBytes, encodeType, sampleRate);
+    }
 
     /**
-     * 获取暂存的语音字节。
+     * 获取暂存的语音及编码参数。
      *
      * @param userId 用户 ID
-     * @return 语音字节；无暂存时返回 {@code null}
+     * @return 语音数据；无暂存时返回 {@code null}
      */
-    public byte[] getPendingVoiceBytes(String userId) { return pendingVoiceData.get(userId); }
-
-    /**
-     * 清除暂存的图片与语音字节。
-     *
-     * @param userId 用户 ID
-     */
-    public void clearPendingMedia(String userId) {
-        pendingImageData.remove(userId);
-        pendingVoiceData.remove(userId);
+    public PendingVoiceData getPendingVoice(String userId) {
+        return pendingVoice.getPendingVoice(userId);
     }
 
     /**
@@ -275,53 +207,161 @@ public class ContextMemory {
      * @param userId 用户 ID
      */
     public void clearPendingVoice(String userId) {
-        pendingVoiceData.remove(userId);
+        pendingVoice.clearPendingVoice(userId);
+    }
+
+    // ==================== 文件暂存 ====================
+
+    public void savePendingFile(String userId, byte[] fileBytes, String fileName) {
+        pendingFiles.save(userId, fileBytes, fileName);
+    }
+
+    public byte[] getPendingFileBytes(String userId) {
+        return pendingFiles.getBytes(userId);
+    }
+
+    public String getPendingFileName(String userId) {
+        return pendingFiles.getFileName(userId);
+    }
+
+    public boolean hasPendingFile(String userId) {
+        return pendingFiles.has(userId);
     }
 
     /**
-     * 定时清理过期的会话与图片暂存。
+     * 清除用户暂存的上传文件（本轮消费完成或主动丢弃）。
+     *
+     * @param userId 用户 ID
+     */
+    public void clearPendingFile(String userId) {
+        pendingFiles.clear(userId);
+    }
+
+    /**
+     * 绑定本轮消息处理的 iLink 客户端，供异步生图发送使用。
+     *
+     * @param userId 用户 ID
+     * @param client iLink 客户端
+     */
+    public void bindReplyClient(String userId, ILinkClient client) {
+        replyClients.bind(userId, client);
+    }
+
+    /**
+     * 获取本轮绑定的 iLink 客户端。
+     *
+     * @param userId 用户 ID
+     * @return 客户端；未绑定时返回 null
+     */
+    public ILinkClient getReplyClient(String userId) {
+        return replyClients.get(userId);
+    }
+
+    /**
+     * 解除本轮 iLink 客户端绑定。
+     *
+     * @param userId 用户 ID
+     */
+    public void unbindReplyClient(String userId) {
+        replyClients.unbind(userId);
+    }
+
+    /**
+     * 暂存待发送图片字节（生图/搜图异步 fallback）。
+     *
+     * @param userId 用户 ID
+     * @param images 图片字节列表
+     */
+    public void saveOutboundImages(String userId, List<byte[]> images) {
+        outboundImages.save(userId, images);
+    }
+
+    /**
+     * 取出并清除暂存的待发送图片。
+     *
+     * @param userId 用户 ID
+     * @return 图片字节列表；无暂存时返回 null
+     */
+    public List<byte[]> takeOutboundImages(String userId) {
+        return outboundImages.take(userId);
+    }
+
+    // ==================== 文件外发（file_write Tool） ====================
+
+    public void saveOutboundFile(String userId, byte[] fileBytes, String fileName) {
+        outboundFiles.save(userId, fileBytes, fileName);
+    }
+
+    public OutboundFile takeOutboundFile(String userId) {
+        return outboundFiles.take(userId);
+    }
+
+    public record OutboundFile(byte[] bytes, String fileName) {}
+
+    /**
+     * 标记用户有异步图片 outbound 任务进行中。
+     *
+     * @param userId 用户 ID
+     */
+    public void markOutboundInFlight(String userId) {
+        if (userId != null) {
+            outboundInFlight.add(userId);
+        }
+    }
+
+    /**
+     * 清除异步 outbound 进行中标记。
+     *
+     * @param userId 用户 ID
+     */
+    public void clearOutboundInFlight(String userId) {
+        if (userId != null) {
+            outboundInFlight.remove(userId);
+        }
+    }
+
+    /**
+     * @param userId 用户 ID
+     * @return 是否有进行中的异步 outbound
+     */
+    public boolean isOutboundInFlight(String userId) {
+        return userId != null && outboundInFlight.contains(userId);
+    }
+
+    /**
+     * 暂存 LLM 文字回复，待图片发送后再发出。
+     *
+     * @param userId        用户 ID
+     * @param text          回复正文
+     * @param preferVoice   是否优先 TTS
+     * @param voiceOverride 临时音色
+     */
+    public void deferReply(String userId, String text, boolean preferVoice,
+                           Optional<VoiceProfile> voiceOverride) {
+        deferredReplies.defer(userId, new DeferredReply(text, preferVoice, voiceOverride));
+    }
+
+    /**
+     * 取出并清除暂存的延迟文字回复。
+     *
+     * @param userId 用户 ID
+     * @return 暂存回复；无则 null
+     */
+    public DeferredReply takeDeferredReply(String userId) {
+        return deferredReplies.take(userId);
+    }
+
+    /**
+     * 定时清理过期的会话、图片暂存、语音字节、生图字节及 TTS 标记。
      */
     @Scheduled(fixedDelayString = "${agent.memory.cleanup-interval:PT10M}")
-    public synchronized void cleanupExpired() {
-        long now = clock.millis();
-        removeExpiredConversations(now);
-        removeExpiredPendingImages(now);
+    public void cleanupExpired() {
+        conversations.cleanupExpired();
+        pendingImages.cleanupExpired();
+        pendingVoice.cleanupExpired();
+        pendingFiles.cleanupExpired();
+        voiceReplyOptions.cleanupExpired();
+        outboundImages.cleanupExpired();
+        outboundFiles.cleanupExpired();
     }
-
-    private void removeExpiredConversations(long now) {
-        store.entrySet().removeIf(e -> isExpired(e.getValue().lastAccessMillis(), now));
-    }
-
-    private void removeExpiredPendingImages(long now) {
-        pendingImages.entrySet().removeIf(entry -> {
-            List<PendingImage> list = entry.getValue();
-            synchronized (list) {
-                list.removeIf(p -> isExpired(p.createdAtMillis(), now));
-                return list.isEmpty();
-            }
-        });
-    }
-
-    private boolean isExpired(long timestamp, long now) { return now - timestamp >= memoryTtl.toMillis(); }
-    private void removeOldestConversation() {
-        store.entrySet().stream().min(Comparator.comparingLong(e -> e.getValue().lastAccessMillis()))
-                .map(Map.Entry::getKey).ifPresent(store::remove);
-    }
-
-    private record Message(String role, String content) {}
-    private record Conversation(List<Message> messages, long lastAccessMillis) {
-        Conversation touch(long now) { return new Conversation(messages, now); }
-    }
-
-    /**
-     * 暂存图片记录，含视觉描述与超时发送所需的客户端引用。
-     *
-     * @param id               唯一标识
-     * @param sequence         到达顺序编号（从 1 起）
-     * @param visualDesc       视觉模型生成的描述
-     * @param client           iLink 客户端
-     * @param createdAtMillis  创建时间戳（毫秒）
-     */
-    public record PendingImage(
-            UUID id, int sequence, String visualDesc, ILinkClient client, long createdAtMillis) {}
 }

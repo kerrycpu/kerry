@@ -39,7 +39,9 @@ public class LlmClient {
     private final ObjectMapper objectMapper;
     private final RestTemplate restTemplate = new RestTemplate();
 
-    public LlmClient(ObjectMapper objectMapper) { this.objectMapper = objectMapper; }
+    public LlmClient(ObjectMapper objectMapper) {
+        this.objectMapper = objectMapper;
+    }
 
     public LlmResponse call(String prompt) { return call(prompt, null, null); }
     public LlmResponse call(String prompt, byte[] imageBytes) { return call(prompt, imageBytes, null); }

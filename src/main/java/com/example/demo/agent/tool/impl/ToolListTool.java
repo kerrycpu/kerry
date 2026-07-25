@@ -53,15 +53,4 @@ public class ToolListTool implements Tool {
         }
         return sb.toString().trim();
     }
-
-    /**
-     * 判断用户消息是否在询问 Tool 元信息。
-     *
-     * @param userMessage 用户消息文本
-     * @return 为 Tool 元问题时返回 true
-     */
-    @Override
-    public boolean supports(String userMessage) {
-        return ToolMetaSupport.isMetaToolInquiry(userMessage);
-    }
 }

@@ -12,12 +12,13 @@ import java.util.Map;
  * 工具注册中心——管理所有 Tool 实现，提供查找、执行、意图匹配。
  *
  * <p>所有 {@link Tool} 的 Spring Bean 在构造时自动收集。
- * 通过 {@link Tool#supports(String)} 实现意图过滤，避免无关工具干扰 LLM 决策。</p>
+ * {@link Tool#supports(String, String)} 仅用于有状态工具（如 speech_recognition 需暂存语音），
+ * 其余工具始终暴露，由 LLM 根据 description 决策。</p>
  */
 @Slf4j
 @Component
 public class ToolRegistry {
-
+    //spring会自动注入已有的tool
     private final Map<String, Tool> tools = new LinkedHashMap<>();
 
     /**
@@ -33,47 +34,20 @@ public class ToolRegistry {
     }
 
     /**
-     * 返回全部工具的格式化清单（供 LLM prompt 用）。
+     * 构建 OpenAI Function Calling 标准格式的 tools 数组。
      *
-     * @return 工具名称与描述的列表文本
+     * @param userId      用户 ID（供 ASR 等检查暂存媒体）
+     * @param userMessage 用户原始消息（用于 {@link Tool#supports} 过滤）
+     * @return 匹配工具的 JSON 结构列表
      */
-    public String buildToolListPrompt() {
-        return buildToolListPrompt(null);
-    }
-
-    /**
-     * 只返回与当前消息匹配的工具清单，过滤无关工具。
-     *
-     * @param userMessage 用户消息（{@code null} 返回全部）
-     * @return 匹配工具的格式化列表文本
-     */
-    public String buildToolListPrompt(String userMessage) {
-        return buildToolListPrompt(null, userMessage);
-    }
-
-    /**
-     * 只返回与当前消息匹配的工具清单，过滤无关工具。
-     *
-     * @param userId      用户 ID（供 ASR/识图等检查暂存媒体）
-     * @param userMessage 用户消息（{@code null} 返回全部）
-     * @return 匹配工具的格式化列表文本
-     */
-    public String buildToolListPrompt(String userId, String userMessage) {
-        StringBuilder sb = new StringBuilder();
-        for (Tool tool : tools.values()) {
-            if (userMessage == null || tool.supports(userId, userMessage)) {
-                sb.append("- ").append(tool.name()).append(": ")
-                        .append(tool.description()).append("\n");
-            }
-        }
-        return sb.toString();
-    }
-
-    /** 构建 OpenAI Function Calling 标准格式的 tools 数组 */
     public List<Map<String, Object>> buildOpenAiTools(String userId, String userMessage) {
+        //新建list存给大模型展示的工具
         List<Map<String, Object>> list = new java.util.ArrayList<>();
+        //遍历已有的tool
         for (Tool tool : tools.values()) {
+            //筛选与用户问题相关的tool给llm，避免一次性把所有tool给llm导致错乱
             if (userMessage == null || tool.supports(userId, userMessage)) {
+                //一个tool内部格式为map，类型，功能（工具名字，介绍，参数（参数也是map形式））
                 Map<String, Object> fn = new LinkedHashMap<>();
                 fn.put("name", tool.name());
                 fn.put("description", tool.description());
@@ -93,6 +67,7 @@ public class ToolRegistry {
      * @return 执行结果，工具不存在则返回错误信息
      */
     public String execute(String toolName, String input) {
+        //部分工具的执行不需要用户id，给测试，后台任务，全局调用用的，作用是少写一个null
         return execute(toolName, null, input);
     }
 
@@ -106,16 +81,20 @@ public class ToolRegistry {
      */
     /** LlmService → 此方法 → 从 Map 取 Tool → tool.execute(userId, input) → 返回字符串结果 */
     public String execute(String toolName, String userId, String input) {
+        //通过工具名获取工具
         Tool tool = tools.get(toolName);
         if (tool == null) {
             return "未知工具: " + toolName;
         }
         log.info("调用工具: {} → {}", toolName, input);
+        //计算工具调用时间
         long started = System.nanoTime();
         try {
+            //有传用户id则执行需要用户id的工具执行，没有则执行无需用户id的执行方法
             return userId == null ? tool.execute(input) : tool.execute(userId, input);
         } finally {
             log.info("LATENCY stage=tool tool={} toolMs={}",
+                    //最终执行，日志打印出工具调用时长
                     toolName, (System.nanoTime() - started) / 1_000_000);
         }
     }
@@ -131,21 +110,17 @@ public class ToolRegistry {
     }
 
     /**
-     * 判断工具结果是否适合直接回复用户。
-     *
-     * @param toolName 工具名称
-     * @return 工具存在且 {@link Tool#directReply()} 为 true 时返回 true
-     */
-    /**
      * 判断工具是否支持处理该条用户消息。
      *
      * @param toolName    工具名称
      * @param userId      当前用户 ID
-     * @param userMessage 用户消息文本
+     * @param userMessage 用户原始消息文本
      * @return 工具存在且支持该消息时返回 true
      */
     public boolean supports(String toolName, String userId, String userMessage) {
+        //通过工具名称获取工具
         Tool tool = tools.get(toolName);
+        //判断工具是否存在或工具是否符合用户需求
         return tool != null && tool.supports(userId, userMessage);
     }
 

@@ -101,6 +101,6 @@ class ReplyServiceTest {
     }
 
     private AgentContext voiceContext(String userId) {
-        return new AgentContext(userId, "[语音消息]", client, null, new byte[]{1, 2}, 0, 8000);
+        return new AgentContext(userId, "[语音消息]", client, null, new byte[]{1, 2}, 0, 8000, null, null, null);
     }
 }

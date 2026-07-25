@@ -69,4 +69,25 @@ public class AgentSchedulingConfig {
         executor.setRejectedExecutionHandler(new ThreadPoolExecutor.AbortPolicy());
         return executor;
     }
+
+    /**
+     * 图片 outbound 专用线程池（生图轮询、搜图下载），避免阻塞消息工作线程。
+     *
+     * @return 命名为 {@code imageGenTaskExecutor} 的线程池
+     */
+    @Bean("imageGenTaskExecutor")
+    public ThreadPoolTaskExecutor imageGenTaskExecutor(
+            @Value("${agent.image-gen.core-threads:2}") int coreThreads,
+            @Value("${agent.image-gen.max-threads:4}") int maxThreads,
+            @Value("${agent.image-gen.queue-capacity:16}") int queueCapacity) {
+        ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
+        executor.setCorePoolSize(coreThreads);
+        executor.setMaxPoolSize(maxThreads);
+        executor.setQueueCapacity(queueCapacity);
+        executor.setThreadNamePrefix("image-gen-");
+        executor.setWaitForTasksToCompleteOnShutdown(true);
+        executor.setAwaitTerminationSeconds(60);
+        executor.setRejectedExecutionHandler(new ThreadPoolExecutor.CallerRunsPolicy());
+        return executor;
+    }
 }

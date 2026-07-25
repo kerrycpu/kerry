@@ -44,7 +44,7 @@ class SpeechRecognitionToolTest {
      */
     @Test
     void supports_trueWhenPendingVoiceExists() {
-        contextMemory.savePendingMedia("user", null, new byte[]{1, 2, 3});
+        contextMemory.savePendingVoice("user", new byte[]{1, 2, 3}, 0, 8000);
         assertTrue(tool.supports("user", "任意文字"));
     }
 
@@ -53,12 +53,12 @@ class SpeechRecognitionToolTest {
      */
     @Test
     void execute_usesSessionUserIdEvenIfLlmInputIsWrong() {
-        contextMemory.savePendingMedia("user", null, new byte[]{1, 2, 3});
+        contextMemory.savePendingVoice("user", new byte[]{1, 2, 3}, 0, 8000);
         when(speechService.recognize(any(), anyInt(), anyInt())).thenReturn("你好");
 
         String result = tool.execute("user", "自我介绍");
 
         assertEquals("你好", result);
-        assertNull(contextMemory.getPendingVoiceBytes("user"));
+        assertNull(contextMemory.getPendingVoice("user"));
     }
 }

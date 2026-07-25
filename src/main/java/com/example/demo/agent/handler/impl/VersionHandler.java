@@ -12,7 +12,7 @@ import java.io.IOException;
  *
  * <p>匹配 {@code version}，直接返回当前 Agent 版本号，不经过 LLM。</p>
  */
-@Order(2)
+@Order(3)
 @Component
 public class VersionHandler implements MessageHandler {
 

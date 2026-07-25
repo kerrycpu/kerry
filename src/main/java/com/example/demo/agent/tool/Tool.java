@@ -27,10 +27,16 @@ public interface Tool {
         return execute(input);
     }
 
+    /**
+     * 是否将工具暴露给 LLM。默认 {@code true}；仅有状态依赖（如暂存语音）的工具应覆写。
+     */
     default boolean supports(String userMessage) {
         return true;
     }
 
+    /**
+     * 有状态工具可覆写以按用户上下文过滤；默认始终暴露。
+     */
     default boolean supports(String userId, String userMessage) {
         return supports(userMessage);
     }

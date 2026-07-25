@@ -39,10 +39,14 @@ public class MessageExtractor {
         VoiceInfo voiceInfo = extractVoiceInfo(msg, client);
         long afterVoice = elapsed(started);
 
-        log.info("LATENCY stage=message_extract textMs={} imageMs={} voiceMs={} totalMs={}",
-                afterText, afterImage - afterText, afterVoice - afterImage, afterVoice);
+        FileInfo fileInfo = extractFile(msg, client);
+        long afterFile = elapsed(started);
 
-        return new ExtractedMessage(text, imageBytes, voiceInfo);
+        log.info("LATENCY stage=message_extract textMs={} imageMs={} voiceMs={} fileMs={} totalMs={}",
+                afterText, afterImage - afterText, afterVoice - afterImage,
+                afterFile - afterVoice, afterFile);
+
+        return new ExtractedMessage(text, imageBytes, voiceInfo, fileInfo);
     }
 
     private String extractText(WeixinMessage msg) {
@@ -119,7 +123,27 @@ public class MessageExtractor {
      * @param imageBytes 图片字节
      * @param voiceInfo  语音信息
      */
-    public record ExtractedMessage(String text, byte[] imageBytes, VoiceInfo voiceInfo) {}
+    private FileInfo extractFile(WeixinMessage msg, ILinkClient client) {
+        List<MessageItem> items = msg.getItem_list();
+        if (items == null) return null;
+        for (MessageItem item : items) {
+            if (item.getFile_item() != null) {
+                try {
+                    String fn = item.getFile_item().getFile_name();
+                    byte[] bytes = client.downloadFileFromMessageItem(item);
+                    return new FileInfo(bytes, fn != null ? fn : "file");
+                } catch (Exception e) {
+                    log.error("下载文件失败: {}", e.getMessage());
+                    return null;
+                }
+            }
+        }
+        return null;
+    }
+
+    public record ExtractedMessage(String text, byte[] imageBytes, VoiceInfo voiceInfo,
+                                   FileInfo fileInfo) {}
+    public record FileInfo(byte[] bytes, String fileName) {}
 
     /**
      * 语音信息（原始字节 + 编码类型 + 采样率 + 预识别文字）。

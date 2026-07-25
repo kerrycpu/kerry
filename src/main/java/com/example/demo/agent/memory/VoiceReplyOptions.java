@@ -5,14 +5,7 @@ import com.example.demo.service.speech.voice.VoiceProfile;
 import java.util.Optional;
 
 /**
- * 本轮 LLM 回复完成后的 TTS 选项，由 voice_reply / voice_repeat 等 Tool 写入，
- * 由 {@link ContextMemory#takeVoiceReplyOptions(String)} 在 ChatHandler 发送前取出。
- *
- * @param preferVoice    是否优先以语音（MP3）回复
- * @param voiceOverride  临时指定音色；空表示使用用户默认音色
- */
-/**
- * 语音回复选项：ChatHandler 发送回复前读取，决定是否优先语音和音色覆盖。
+ * 语音回复选项：ChatHandler 发送回复前读取，决定是否优先语音和临时音色。
  */
 public record VoiceReplyOptions(boolean preferVoice, Optional<VoiceProfile> voiceOverride) {
 

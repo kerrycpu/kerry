@@ -12,7 +12,7 @@ import java.io.IOException;
  *
  * <p>匹配 {@code status}，直接返回程序运行状态，不经过 LLM。</p>
  */
-@Order(3)
+@Order(4)
 @Component
 public class StatusHandler implements MessageHandler {
 

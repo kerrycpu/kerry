@@ -4,6 +4,7 @@ import com.example.demo.agent.extraction.MessageExtractor;
 import com.example.demo.agent.extraction.MessageExtractor.ExtractedMessage;
 import com.example.demo.agent.extraction.MessageExtractor.VoiceInfo;
 import com.example.demo.agent.handler.MessageHandler;
+import com.example.demo.agent.trace.AgentTraceRecorder;
 import com.github.wechat.ilink.sdk.ILinkClient;
 import com.github.wechat.ilink.sdk.core.model.WeixinMessage;
 import lombok.RequiredArgsConstructor;
@@ -36,6 +37,7 @@ public class AgentDispatcher {
     private final MessageExtractor messageExtractor;
     /** Spring 自动收集所有 MessageHandler 实现，按 {@code @Order} 排序 */
     private final List<MessageHandler> handlers;
+    private final AgentTraceRecorder traceRecorder;
 
     /**
      * SDK 消息入口。
@@ -51,6 +53,7 @@ public class AgentDispatcher {
         String text = extracted.text();
         byte[] imageBytes = extracted.imageBytes();
         VoiceInfo voiceInfo = extracted.voiceInfo();
+        MessageExtractor.FileInfo fileInfo = extracted.fileInfo();
 
         // 2. 微信自带语音识别结果直接当文字，省 ASR 调用
         if (voiceInfo != null && voiceInfo.preRecognizedText() != null) {
@@ -60,9 +63,12 @@ public class AgentDispatcher {
             voiceInfo = null;
         }
 
-        // 3. 三样都空则跳过（空消息或纯表情）
+        // 3. 全部空则跳过
         byte[] voiceBytes = voiceInfo != null ? voiceInfo.bytes() : null;
-        if ((text == null || text.isBlank()) && imageBytes == null && voiceBytes == null) {
+        byte[] fileBytes = fileInfo != null ? fileInfo.bytes() : null;
+        String fileName = fileInfo != null ? fileInfo.fileName() : null;
+        if ((text == null || text.isBlank()) && imageBytes == null
+                && voiceBytes == null && fileBytes == null) {
             log.info("空消息，跳过。发送人: {}", msg.getFrom_user_id());
             return;
         }
@@ -73,33 +79,67 @@ public class AgentDispatcher {
             displayText = text;
         } else if (imageBytes != null) {
             displayText = "[图片消息]";
-        } else {
+        } else if (voiceBytes != null) {
             displayText = "[语音消息]";
+        } else {
+            displayText = "[文件消息]";
         }
 
         // 5. 组装上下文
         int encodeType = voiceInfo != null ? voiceInfo.encodeType() : 0;
         int sampleRate = voiceInfo != null ? voiceInfo.sampleRate() : 8000;
+        String messageType = resolveMessageType(text, imageBytes, voiceBytes, fileBytes);
+        traceRecorder.begin(msg.getFrom_user_id(), displayText, messageType);
+
         AgentContext ctx = new AgentContext(msg.getFrom_user_id(), displayText, client,
-                imageBytes, voiceBytes, encodeType, sampleRate);
+                imageBytes, voiceBytes, encodeType, sampleRate, fileBytes, fileName, traceRecorder);
 
         // 6. 责任链遍历：第一个 matches() 返回 true 的 Handler 执行后即停止
-        for (MessageHandler handler : handlers) {
-            if (handler.matches(displayText)) {
-                long started = System.nanoTime();
-                try {
-                    handler.handle(ctx);
-                } catch (Exception e) {
-                    log.error("handler 处理失败: {}", e.getMessage(), e);
-                    ctx.reply("处理失败，请稍后重试");
-                } finally {
-                    log.info("LATENCY stage=handler handler={} handlerMs={}",
-                            handler.getClass().getSimpleName(),
-                            (System.nanoTime() - started) / 1_000_000);
+        try {
+            for (MessageHandler handler : handlers) {
+                if (handler.matches(displayText)) {
+                    long started = System.nanoTime();
+                    traceRecorder.setHandler(handler.getClass().getSimpleName());
+                    try {
+                        handler.handle(ctx);
+                    } catch (Exception e) {
+                        log.error("handler 处理失败: {}", e.getMessage(), e);
+                        traceRecorder.fail(e.getMessage());
+                        ctx.reply("处理失败，请稍后重试");
+                    } finally {
+                        log.info("LATENCY stage=handler handler={} handlerMs={}",
+                                handler.getClass().getSimpleName(),
+                                (System.nanoTime() - started) / 1_000_000);
+                    }
+                    return;
                 }
-                return;
             }
+        } finally {
+            traceRecorder.finish();
         }
+    }
+
+    private static String resolveMessageType(String text, byte[] imageBytes,
+                                             byte[] voiceBytes, byte[] fileBytes) {
+        boolean hasText = text != null && !text.isBlank()
+                && !"[图片消息]".equals(text) && !"[语音消息]".equals(text) && !"[文件消息]".equals(text);
+        boolean hasImage = imageBytes != null && imageBytes.length > 0;
+        boolean hasVoice = voiceBytes != null && voiceBytes.length > 0;
+        boolean hasFile = fileBytes != null && fileBytes.length > 0;
+        int kinds = (hasText ? 1 : 0) + (hasImage ? 1 : 0) + (hasVoice ? 1 : 0) + (hasFile ? 1 : 0);
+        if (kinds > 1) {
+            return "mixed";
+        }
+        if (hasImage) {
+            return "image";
+        }
+        if (hasVoice) {
+            return "voice";
+        }
+        if (hasFile) {
+            return "file";
+        }
+        return "text";
     }
 
 }

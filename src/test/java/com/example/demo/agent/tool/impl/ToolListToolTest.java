@@ -12,22 +12,16 @@ import static org.junit.jupiter.api.Assertions.*;
  */
 class ToolListToolTest {
 
-    /**
-     * 应支持工具元信息类询问。
-     */
     @Test
-    void supportsMetaToolInquiries() {
+    void exposesToLlmByDefault() {
         ToolListTool tool = new ToolListTool(List.of(stubWeather()));
 
         assertTrue(tool.supports("现在系统里有什么tool能用"));
         assertTrue(tool.supports("没有天气查询的tool吗"));
         assertTrue(tool.supports("有没有 weather 这个工具"));
-        assertFalse(tool.supports("北京天气怎么样"));
+        assertTrue(tool.supports("北京天气怎么样"));
     }
 
-    /**
-     * 执行结果应列出已注册工具（不含自身）。
-     */
     @Test
     void executeListsRegisteredToolsExceptSelf() {
         ToolListTool tool = new ToolListTool(List.of(stubWeather(), stubVoiceList()));

@@ -41,13 +41,12 @@ public class VoiceHandler implements MessageHandler {
     }
 
     /**
-     * 按命令参数切换或列出音色。
+     * 执行 voice / 音色 快捷命令，直接切换或列出音色（不经 LLM）。
      *
      * @param ctx 消息上下文
      * @throws IOException 发送回复失败时抛出
      */
     @Override
-    /** AgentDispatcher → 此方法：检查媒体格式 → ASR 转文字 → LlmService.chat() → ReplyService 回复 */
     public void handle(AgentContext ctx) throws IOException {
         String arg = extractArg(ctx.getContent().trim());
         ctx.reply(voicePreferenceService.switchByKeyword(ctx.getFromUserId(), arg).message());
