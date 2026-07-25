@@ -66,13 +66,30 @@ class JisuHoroscopeServiceTest {
     private String sampleResponse() {
         return """
                 {"status":0,"msg":"ok","result":{
-                "astroid":5,"astroname":"狮子座","date":"2026-07-23",
-                "today":"适合专注工作","tomorrow":"注意沟通","week":"本周整体平稳",
-                "month":"本月财运不错","year":"本年宜学习",
-                "summary":"综合运势良好","love":"感情温馨","money":"小有进账",
-                "career":"事业顺利","health":"注意休息","color":"金色","number":"7","star":"白羊座"
+                "astroid":5,"astroname":"狮子座",
+                "today":{"date":"2026-07-23","presummary":"适合专注工作",
+                "summary":"4","love":"3","money":"4","career":"4","health":"80%",
+                "color":"金色","number":"7","star":"白羊座"},
+                "tomorrow":{"date":"2026-07-24","presummary":"注意沟通"},
+                "week":{"date":"2026-07-21~07-27","money":"本周整体平稳","career":"事业顺利"},
+                "month":{"date":"2026-07","summary":"本月财运不错"},
+                "year":{"date":"2026","summary":"本年宜学习"}
                 }}
                 """;
+    }
+
+    @Test
+    void parsesNestedApiResponse() {
+        RestTemplate restTemplate = mock(RestTemplate.class);
+        when(restTemplate.getForObject(any(URI.class), eq(String.class)))
+                .thenReturn(sampleResponse());
+
+        HoroscopeOutcome outcome = service(restTemplate, new MutableClock())
+                .query("狮子座", "", "today");
+
+        assertTrue(outcome.ok());
+        assertTrue(outcome.text().contains("适合专注工作"));
+        assertTrue(outcome.text().contains("幸运色：金色"));
     }
 
     private static final class MutableClock extends Clock {

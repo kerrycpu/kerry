@@ -112,6 +112,7 @@ public class JisuHoroscopeService implements HoroscopeService {
             URI uri = UriComponentsBuilder.fromUriString(API_URL)
                     .queryParam("appkey", appKey)
                     .queryParam("astroid", id)
+                    .queryParam("date", today)
                     .build()
                     .encode()
                     .toUri();
@@ -143,6 +144,7 @@ public class JisuHoroscopeService implements HoroscopeService {
 
     private HoroscopeOutcome formatFortune(JsonNode result, int astroid, String type) {
         String label = TYPE_LABELS.getOrDefault(type, type);
+        JsonNode period = result.path(type);
         String body = pickFortuneText(result, type);
         if (body.isBlank()) {
             return HoroscopeOutcome.failure("未获取到「" + label + "」内容");
@@ -150,41 +152,75 @@ public class JisuHoroscopeService implements HoroscopeService {
 
         StringBuilder sb = new StringBuilder();
         sb.append("星座：").append(result.path("astroname").asText(ZodiacSign.displayName(astroid)));
-        String date = result.path("date").asText("");
+        String date = period.isObject()
+                ? period.path("date").asText("")
+                : result.path("date").asText("");
         if (!date.isBlank()) {
             sb.append("\n日期：").append(date);
         }
         sb.append("\n").append(label).append("：\n").append(body.trim());
 
-        appendOptionalLine(sb, "综合", result.path("summary"));
-        appendOptionalLine(sb, "爱情", result.path("love"));
-        appendOptionalLine(sb, "财运", result.path("money"));
-        appendOptionalLine(sb, "事业", result.path("career"));
-        appendOptionalLine(sb, "健康", result.path("health"));
-        appendOptionalLine(sb, "幸运色", result.path("color"));
-        appendOptionalLine(sb, "幸运数字", result.path("number"));
-        appendOptionalLine(sb, "贵人星座", result.path("star"));
+        JsonNode details = period.isObject() ? period : result;
+        appendOptionalLine(sb, "综合", details.path("summary"));
+        appendOptionalLine(sb, "爱情", details.path("love"));
+        appendOptionalLine(sb, "财运", details.path("money"));
+        appendOptionalLine(sb, "事业", details.path("career"));
+        appendOptionalLine(sb, "健康", details.path("health"));
+        appendOptionalLine(sb, "求职", details.path("job"));
+        appendOptionalLine(sb, "幸运色", details.path("color"));
+        appendOptionalLine(sb, "幸运数字", details.path("number"));
+        appendOptionalLine(sb, "贵人星座", details.path("star"));
 
         return HoroscopeOutcome.success(sb.toString().trim());
     }
 
     private static String pickFortuneText(JsonNode result, String type) {
+        JsonNode period = result.path(type);
+        if (period.isMissingNode() || period.isNull()) {
+            return "";
+        }
+        if (period.isTextual()) {
+            String value = period.asText("");
+            if (!value.isBlank()) {
+                return value;
+            }
+            return "today".equals(type) ? result.path("summary").asText("") : "";
+        }
+        if (period.isObject()) {
+            return formatPeriodObject(period, type);
+        }
+        return "";
+    }
+
+    private static String formatPeriodObject(JsonNode period, String type) {
+        String presummary = period.path("presummary").asText("");
+        if (!presummary.isBlank()) {
+            return presummary;
+        }
+        String summary = period.path("summary").asText("");
+        if (!summary.isBlank() && summary.length() > 2) {
+            return summary;
+        }
         return switch (type) {
-            case "today" -> firstNonBlank(result.path("today"), result.path("summary"));
-            case "tomorrow" -> result.path("tomorrow").asText("");
-            case "week" -> result.path("week").asText("");
-            case "month" -> result.path("month").asText("");
-            case "year" -> result.path("year").asText("");
-            default -> "";
+            case "week" -> joinParts(period, "job", "money", "career", "love", "health");
+            case "month", "year" -> joinParts(period, "summary", "money", "career", "love", "health");
+            default -> summary;
         };
     }
 
-    private static String firstNonBlank(JsonNode primary, JsonNode fallback) {
-        String value = primary.asText("");
-        if (!value.isBlank()) {
-            return value;
+    private static String joinParts(JsonNode node, String... fields) {
+        StringBuilder sb = new StringBuilder();
+        for (String field : fields) {
+            String value = node.path(field).asText("");
+            if (value.isBlank()) {
+                continue;
+            }
+            if (!sb.isEmpty()) {
+                sb.append(' ');
+            }
+            sb.append(value.trim());
         }
-        return fallback.asText("");
+        return sb.toString();
     }
 
     private static void appendOptionalLine(StringBuilder sb, String label, JsonNode value) {
