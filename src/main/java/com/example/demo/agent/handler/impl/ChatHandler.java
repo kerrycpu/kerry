@@ -7,13 +7,17 @@ import com.example.demo.agent.handler.support.ImageFlowService;
 import com.example.demo.agent.llm.LlmService;
 import com.example.demo.agent.llm.LlmService.ChatResult;
 import com.example.demo.agent.memory.ContextMemory;
+import com.example.demo.agent.memory.MemoryService;
 import com.example.demo.agent.memory.PendingImage;
 import com.example.demo.agent.memory.VoiceReplyOptions;
+import com.example.demo.agent.memory.longterm.LongTermMemoryExtractor;
+import com.example.demo.agent.memory.longterm.RememberIntentDetector;
 import com.example.demo.agent.trace.AgentTraceRecorder;
 import com.example.demo.service.file.SupportedFileTypes;
 import com.example.demo.service.reply.ReplyService;
 import com.example.demo.service.speech.voice.VoiceProfile;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
@@ -28,25 +32,31 @@ import java.util.Optional;
 public class ChatHandler implements MessageHandler {
 
     private final LlmService llmService;
+    private final MemoryService memoryService;
     private final ContextMemory contextMemory;
     private final ReplyService replyService;
     private final ImageFlowService imageFlowService;
     private final FileFlowService fileFlowService;
     private final int maxFileBytes;
     private final AgentTraceRecorder traceRecorder;
+    private final LongTermMemoryExtractor longTermMemoryExtractor;
 
-    public ChatHandler(LlmService llmService, ContextMemory contextMemory,
+    public ChatHandler(LlmService llmService, MemoryService memoryService,
+                       ContextMemory contextMemory,
                        ReplyService replyService, ImageFlowService imageFlowService,
                        FileFlowService fileFlowService,
                        AgentTraceRecorder traceRecorder,
-                       @Value("${agent.file.max-bytes:10485760}") int maxFileBytes) {
+                       @Value("${agent.file.max-bytes:10485760}") int maxFileBytes,
+                       @Autowired(required = false) LongTermMemoryExtractor longTermMemoryExtractor) {
         this.llmService = llmService;
+        this.memoryService = memoryService;
         this.contextMemory = contextMemory;
         this.replyService = replyService;
         this.imageFlowService = imageFlowService;
         this.fileFlowService = fileFlowService;
         this.traceRecorder = traceRecorder;
         this.maxFileBytes = maxFileBytes;
+        this.longTermMemoryExtractor = longTermMemoryExtractor;
     }
 
     @Override
@@ -78,7 +88,7 @@ public class ChatHandler implements MessageHandler {
             String fileName = ctx.getFileName();
             if (!SupportedFileTypes.isSupported(fileName)) {
                 traceRecorder.text("file", fileName + " ✗");
-                contextMemory.append(userId, "[文件消息]",
+                memoryService.append(userId, "[文件消息]",
                         "用户发送了一个不支持的文件：" + fileName);
                 ctx.reply("暂不支持该格式，目前支持 " + SupportedFileTypes.supportedDescription());
                 return;
@@ -86,7 +96,7 @@ public class ChatHandler implements MessageHandler {
             contextMemory.savePendingFile(userId, ctx.getFileBytes(), fileName);
             if (fileFlowService.isPureFileMessage(userMessage)) {
                 traceRecorder.mark("file_wait");
-                contextMemory.append(userId, "[文件消息]",
+                memoryService.append(userId, "[文件消息]",
                         "用户发送了一个文件：" + fileName + "（等待提问或超时总结）");
                 ctx.reply("文件已收到，" + fileFlowService.fileWait().toSeconds()
                         + "秒内可提问，超时将自动总结");
@@ -111,6 +121,10 @@ public class ChatHandler implements MessageHandler {
         ChatResult result = llmService.chat(userId, userMessage, promptContent);
         String reply = result.success() ? result.content() : "AI 服务暂时不可用";
         sendReply(ctx, reply);
+
+        if (result.success() && RememberIntentDetector.matches(userMessage) && longTermMemoryExtractor != null) {
+            longTermMemoryExtractor.extractAndRememberAsync(userId, userMessage);
+        }
 
         if (!ctx.hasFile()) {
             contextMemory.clearPendingFile(userId);

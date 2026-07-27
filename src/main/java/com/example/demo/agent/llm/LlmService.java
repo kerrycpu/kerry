@@ -1,7 +1,7 @@
 package com.example.demo.agent.llm;
 
 import com.example.demo.agent.llm.LlmClient.LlmResponse;
-import com.example.demo.agent.memory.ContextMemory;
+import com.example.demo.agent.memory.MemoryService;
 import com.example.demo.agent.trace.AgentTraceRecorder;
 import com.example.demo.agent.tool.ToolRegistry;
 import lombok.extern.slf4j.Slf4j;
@@ -22,16 +22,16 @@ public class LlmService {
 
     private final LlmClient llmClient;
     private final PromptBuilder promptBuilder;
-    private final ContextMemory contextMemory;
+    private final MemoryService memoryService;
     private final ToolRegistry toolRegistry;
     private final AgentTraceRecorder traceRecorder;
 
     public LlmService(LlmClient llmClient, PromptBuilder promptBuilder,
-                      ContextMemory contextMemory, ToolRegistry toolRegistry,
+                      MemoryService memoryService, ToolRegistry toolRegistry,
                       AgentTraceRecorder traceRecorder) {
         this.llmClient = llmClient;
         this.promptBuilder = promptBuilder;
-        this.contextMemory = contextMemory;
+        this.memoryService = memoryService;
         this.toolRegistry = toolRegistry;
         this.traceRecorder = traceRecorder;
     }
@@ -96,7 +96,7 @@ public class LlmService {
                 } else {
                     log.info("LLM 直接回复");
                     traceRecorder.text("llm_reply", response.content());
-                    contextMemory.append(userId, userMessage, response.content());
+                    memoryService.append(userId, userMessage, response.content());
                     traceRecorder.setFinalReply(response.content());
                     return ChatResult.success(response.content());
                 }
@@ -107,7 +107,7 @@ public class LlmService {
             String finalPrompt = buildFinalPrompt(userMessage, toolResults);
             LlmResponse finalResp = llmClient.call(finalPrompt);
             traceRecorder.text("llm_reply", finalResp.content());
-            contextMemory.append(userId, userMessage, finalResp.content());
+            memoryService.append(userId, userMessage, finalResp.content());
             traceRecorder.setFinalReply(finalResp.content());
             return ChatResult.success(finalResp.content());
 

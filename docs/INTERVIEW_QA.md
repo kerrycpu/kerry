@@ -14,6 +14,8 @@ ChatHandler → llmService.chat(userId, userMessage, promptContent)
 LLM 调 weather Tool → "北京 晴 30°C"
 LLM 调 voice(action=reply, profile=女声) → ContextMemory 标记 TTS + 临时音色
     ↓
+VoiceTool repeat → MemoryService.getLastAssistantReply() 读上一轮回复
+    ↓
 ChatHandler → replyService.replyPreferringVoice(ctx, reply, true, Optional.of(女声))
     ↓
 BaiduVoiceSynthesisService → MP3 → client.sendFile()
@@ -92,3 +94,16 @@ iLink 不支持 bot 主动发语音条，MP3 文件卡片是绕道方案。
 ## 10. tool_calls 返回后怎么执行？
 
 `LlmClient` 解析 → `ToolRegistry.execute(toolName, userId, arguments)` → `tool.execute(userId, input)` → 字符串结果回 LLM。
+
+---
+
+## 11. 记忆怎么分层？
+
+| 类型 | 存储 | 门面 | 写入 | 读取 |
+|------|------|------|------|------|
+| 短期对话 | Redis | `MemoryService` | `LlmService.append` | `PromptBuilder.buildHistory` |
+| 长期事实 | PostgreSQL pgvector | `MemoryService` | 用户说「记住」→ `LongTermMemoryExtractor` 异步 LLM 提取 → `remember` | `PromptBuilder.buildLongTermContext`（语义 recall） |
+| 媒体暂存 | 进程内 | `ContextMemory` | Handler/Tool | Tool 消费 |
+| Agent Trace | H2 | `TraceStore` | `AgentTraceRecorder` | 运维查询 |
+
+**voice repeat**：`VoiceTool` 通过 `MemoryService.getLastAssistantReply()` 读上一轮 assistant 回复。

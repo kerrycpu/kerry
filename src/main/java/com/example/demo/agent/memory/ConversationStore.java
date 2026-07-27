@@ -12,7 +12,7 @@ import java.util.Map;
  * 对话历史存储。
  *
  * <ul>
- *   <li>有 {@link ConversationRepository} 时：读写均以持久化层为准（Redis/H2），进程内不重复缓存对话</li>
+ *   <li>有 {@link ConversationRepository} 时：读写均以 Redis 持久化层为准，进程内不重复缓存对话</li>
  *   <li>无 Repository 时（单元测试）：进程内 HashMap，受 storage/prompt 轮次与 TTL 约束</li>
  * </ul>
  *

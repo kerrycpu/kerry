@@ -70,10 +70,15 @@
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-h2console</artifactId>
         </dependency>
-        <!-- Redis 对话短期记忆（agent.memory.backend=redis 时使用） -->
+        <!-- Redis 对话短期记忆 -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-data-redis</artifactId>
+        </dependency>
+        <!-- PostgreSQL 长期记忆 + pgvector -->
+        <dependency>
+            <groupId>org.postgresql</groupId>
+            <artifactId>postgresql</artifactId>
         </dependency>
         <!-- 文件解析：PDF -->
         <dependency>

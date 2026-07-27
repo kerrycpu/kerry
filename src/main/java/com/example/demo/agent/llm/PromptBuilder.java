@@ -2,7 +2,7 @@ package com.example.demo.agent.llm;
 
 
 
-import com.example.demo.agent.memory.ContextMemory;
+import com.example.demo.agent.memory.MemoryService;
 
 import org.springframework.stereotype.Component;
 
@@ -44,7 +44,7 @@ public class PromptBuilder {
 
 
 
-    private final ContextMemory contextMemory;
+    private final MemoryService memoryService;
 
     private final Clock clock;
 
@@ -54,15 +54,15 @@ public class PromptBuilder {
 
     /**
 
-     * @param contextMemory 会话记忆
+     * @param memoryService 对话短期记忆
 
      * @param clock         系统时钟（注入实际日期时间）
 
      */
 
-    public PromptBuilder(ContextMemory contextMemory, Clock clock) {
+    public PromptBuilder(MemoryService memoryService, Clock clock) {
 
-        this.contextMemory = contextMemory;
+        this.memoryService = memoryService;
 
         this.clock = clock;
 
@@ -88,7 +88,7 @@ public class PromptBuilder {
 
     public String buildPrompt(String userId, String promptContent, List<ToolResult> toolResults) {
 
-        String history = contextMemory.buildHistory(userId);
+        String history = memoryService.buildHistory(userId);
 
 
 
@@ -142,7 +142,10 @@ public class PromptBuilder {
         sb.append("- 用户发了一个文件 → file_read\n");
         sb.append("- 用户要求导出、下载、发文件、生成文件 → 必须调 file_write，不要用嘴答应\n\n");
 
-
+        String longTermContext = memoryService.buildLongTermContext(userId, promptContent);
+        if (!longTermContext.isBlank()) {
+            sb.append(longTermContext).append("\n\n");
+        }
 
         // 历史对话
 

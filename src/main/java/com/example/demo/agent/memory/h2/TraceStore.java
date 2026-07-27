@@ -2,14 +2,19 @@ package com.example.demo.agent.memory.h2;
 
 import com.example.demo.agent.trace.AgentTraceSession;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.init.ScriptUtils;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.ObjectMapper;
+
+import jakarta.annotation.PostConstruct;
+import java.sql.Connection;
 
 /**
  * Agent 执行链路追踪持久化（H2 文件库 {@code ./data/chatdb}）。
  *
- * <p>对话历史已迁移至 {@link H2ConversationRepository}。</p>
+ * <p>对话短期记忆已迁移至 Redis {@link com.example.demo.agent.memory.redis.RedisConversationRepository}。</p>
  */
 @Slf4j
 @Component
@@ -25,6 +30,22 @@ public class TraceStore {
     public TraceStore(JdbcTemplate db, ObjectMapper objectMapper) {
         this.db = db;
         this.objectMapper = objectMapper;
+    }
+
+    /**
+     * 启动时在主 H2 数据源上初始化 Trace 表结构。
+     */
+    @PostConstruct
+    void initSchema() {
+        try {
+            db.execute((Connection connection) -> {
+                ScriptUtils.executeSqlScript(connection, new ClassPathResource("schema.sql"));
+                return null;
+            });
+            log.info("H2 Trace 表结构初始化完成");
+        } catch (Exception e) {
+            log.error("H2 Trace 表结构初始化失败: {}", e.getMessage(), e);
+        }
     }
 
     /**

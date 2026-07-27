@@ -1,6 +1,6 @@
 package com.example.demo.agent.llm;
 
-import com.example.demo.agent.memory.ContextMemory;
+import com.example.demo.agent.memory.MemoryService;
 import org.junit.jupiter.api.Test;
 
 import java.time.Clock;
@@ -18,8 +18,9 @@ class PromptBuilderTest {
 
     @Test
     void includesActualCurrentDateTime() {
-        ContextMemory memory = mock(ContextMemory.class);
+        MemoryService memory = mock(MemoryService.class);
         when(memory.buildHistory("user")).thenReturn("");
+        when(memory.buildLongTermContext("user", "今天有什么新闻")).thenReturn("");
         PromptBuilder builder = new PromptBuilder(memory, FIXED_CLOCK);
 
         String prompt = builder.buildPrompt("user", "今天有什么新闻", List.of());

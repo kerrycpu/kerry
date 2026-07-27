@@ -3,7 +3,7 @@ package com.example.demo.agent.memory;
 import java.util.List;
 
 /**
- * 对话历史持久化接口（H2、Redis 等实现可互换）。
+ * 对话历史持久化接口（Redis 等实现可互换）。
  */
 public interface ConversationRepository {
 

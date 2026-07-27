@@ -20,7 +20,7 @@ import java.util.concurrent.ConcurrentHashMap;
  *
  * <p>职责划分：</p>
  * <ul>
- *   <li>{@link ConversationStore} — 对话历史</li>
+ *   <li>{@link MemoryService} — 对话历史（短期记忆，Redis）</li>
  *   <li>{@link PendingImageStore} — 纯图视觉描述暂存</li>
  *   <li>{@link PendingVoiceStore} — 语音字节暂存（供 ASR Tool）</li>
  *   <li>{@link PendingFileStore} — 用户上传文件暂存（供 file_read Tool）</li>
@@ -34,7 +34,6 @@ import java.util.concurrent.ConcurrentHashMap;
 @Component
 public class ContextMemory {
 
-    private final ConversationStore conversations;
     private final PendingImageStore pendingImages;
     private final PendingVoiceStore pendingVoice;
     private final PendingFileStore pendingFiles;
@@ -51,18 +50,12 @@ public class ContextMemory {
      * @param clock       系统时钟
      * @param memoryTtl   会话与暂存数据的过期时长
      * @param maxUsers    最大缓存用户数
-     * @param conversationRepository 对话持久化（H2 / Redis 等；测试可为 null）
      */
     @Autowired
     public ContextMemory(
             Clock clock,
             @Value("${agent.memory.ttl:PT2H}") Duration memoryTtl,
-            @Value("${agent.memory.max-users:1000}") int maxUsers,
-            @Value("${agent.memory.storage-rounds:100}") int storageRounds,
-            @Value("${agent.memory.prompt-rounds:10}") int promptRounds,
-            ConversationRepository conversationRepository) {
-        this.conversations = new ConversationStore(
-                clock, memoryTtl, maxUsers, storageRounds, promptRounds, conversationRepository);
+            @Value("${agent.memory.max-users:1000}") int maxUsers) {
         this.pendingImages = new PendingImageStore(clock, memoryTtl);
         this.pendingVoice = new PendingVoiceStore(clock, memoryTtl);
         this.pendingFiles = new PendingFileStore(clock, memoryTtl);
@@ -71,52 +64,6 @@ public class ContextMemory {
         this.outboundFiles = new OutboundFileStore(clock, memoryTtl);
         this.replyClients = new ReplyClientStore();
         this.deferredReplies = new DeferredReplyStore();
-    }
-
-    /**
-     * 单元测试用：不接入 H2。
-     */
-    public ContextMemory(Clock clock, Duration memoryTtl, int maxUsers) {
-        this.conversations = new ConversationStore(clock, memoryTtl, maxUsers);
-        this.pendingImages = new PendingImageStore(clock, memoryTtl);
-        this.pendingVoice = new PendingVoiceStore(clock, memoryTtl);
-        this.pendingFiles = new PendingFileStore(clock, memoryTtl);
-        this.voiceReplyOptions = new VoiceReplyOptionsStore(clock, memoryTtl);
-        this.outboundImages = new OutboundImageStore(clock, memoryTtl);
-        this.outboundFiles = new OutboundFileStore(clock, memoryTtl);
-        this.replyClients = new ReplyClientStore();
-        this.deferredReplies = new DeferredReplyStore();
-    }
-
-    /**
-     * 追加一轮 user/assistant 对话到历史。
-     *
-     * @param userId       用户 ID
-     * @param userMsg      用户消息文本
-     * @param assistantMsg 助手回复文本
-     */
-    public void append(String userId, String userMsg, String assistantMsg) {
-        conversations.append(userId, userMsg, assistantMsg);
-    }
-
-    /**
-     * 构建格式化的对话历史字符串，供 LLM prompt 使用。
-     *
-     * @param userId 用户 ID
-     * @return 对话历史文本；无历史或已过期时返回空字符串
-     */
-    public String buildHistory(String userId) {
-        return conversations.buildHistory(userId);
-    }
-
-    /**
-     * 取上一轮助手回复文字（用于 voice repeat 朗读）。
-     *
-     * @param userId 用户 ID
-     * @return 最近一条 assistant 消息；无历史时返回空字符串
-     */
-    public String getLastAssistantReply(String userId) {
-        return conversations.getLastAssistantReply(userId);
     }
 
     /**
@@ -358,7 +305,6 @@ public class ContextMemory {
      */
     @Scheduled(fixedDelayString = "${agent.memory.cleanup-interval:PT10M}")
     public void cleanupExpired() {
-        conversations.cleanupExpired();
         pendingImages.cleanupExpired();
         pendingVoice.cleanupExpired();
         pendingFiles.cleanupExpired();

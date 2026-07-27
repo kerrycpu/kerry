@@ -1,6 +1,7 @@
 package com.example.demo.agent.tool.impl;
 
 import com.example.demo.agent.memory.ContextMemory;
+import com.example.demo.agent.memory.MemoryService;
 import com.example.demo.agent.memory.VoiceReplyOptions;
 import com.example.demo.agent.tool.Tool;
 import com.example.demo.agent.tool.ToolJson;
@@ -21,6 +22,7 @@ import java.util.Optional;
 @RequiredArgsConstructor
 public class VoiceTool implements Tool {
 
+    private final MemoryService memoryService;
     private final ContextMemory contextMemory;
     private final VoicePreferenceService voicePreferenceService;
 
@@ -126,7 +128,7 @@ public class VoiceTool implements Tool {
     }
 
     private String handleRepeat(String userId, String profile) {
-        String lastReply = contextMemory.getLastAssistantReply(userId);
+        String lastReply = memoryService.getLastAssistantReply(userId);
         if (lastReply.isBlank()) {
             return "暂无上一句可朗读的内容，请先提问。";
         }

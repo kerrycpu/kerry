@@ -1,6 +1,7 @@
 package com.example.demo.agent.tool.impl;
 
 import com.example.demo.agent.memory.ContextMemory;
+import com.example.demo.agent.memory.MemoryService;
 import com.example.demo.agent.memory.VoiceReplyOptions;
 import com.example.demo.service.speech.voice.UserVoicePreferenceStore;
 import com.example.demo.service.speech.voice.VoiceCatalog;
@@ -22,6 +23,7 @@ import static org.mockito.Mockito.*;
  */
 class VoiceToolTest {
 
+    private MemoryService memoryService;
     private ContextMemory contextMemory;
     private VoicePreferenceService voicePreferenceService;
     private VoiceTool voiceTool;
@@ -29,12 +31,13 @@ class VoiceToolTest {
     @BeforeEach
     void setUp() {
         Clock clock = Clock.fixed(Instant.parse("2026-01-01T00:00:00Z"), ZoneOffset.UTC);
+        memoryService = new MemoryService(clock, Duration.ofHours(1), 100);
         contextMemory = new ContextMemory(clock, Duration.ofHours(1), 100);
         VoiceCatalog catalog = new VoiceCatalog("xiaoyao");
         UserVoicePreferenceStore store = new UserVoicePreferenceStore(clock, Duration.ofHours(1));
         VoicePreferenceResolver resolver = new VoicePreferenceResolver(catalog, store);
         voicePreferenceService = new VoicePreferenceService(catalog, store, resolver);
-        voiceTool = new VoiceTool(contextMemory, voicePreferenceService);
+        voiceTool = new VoiceTool(memoryService, contextMemory, voicePreferenceService);
     }
 
     @Test
@@ -46,7 +49,7 @@ class VoiceToolTest {
     @Test
     void listReturnsFormattedVoices() {
         VoicePreferenceService mockService = mock(VoicePreferenceService.class);
-        VoiceTool tool = new VoiceTool(contextMemory, mockService);
+        VoiceTool tool = new VoiceTool(memoryService, contextMemory, mockService);
         when(mockService.formatList("user-1")).thenReturn("语音回复可选音色：\nxiaomei");
 
         String list = tool.execute("user-1", "{\"action\":\"list\"}");
@@ -67,7 +70,7 @@ class VoiceToolTest {
 
     @Test
     void repeat_returnsLastReplyAndEnablesTts() {
-        contextMemory.append("user", "自我介绍", "你好，我是柯政");
+        memoryService.append("user", "自我介绍", "你好，我是柯政");
 
         String text = voiceTool.execute("user", "{\"action\":\"repeat\",\"profile\":\"小宇\"}");
         assertEquals("你好，我是柯政", text);

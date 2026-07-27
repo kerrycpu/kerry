@@ -39,9 +39,9 @@
 ┌──────────────┐ ┌────────────────┐
 │  Tool 工具层  │ │  Memory 记忆层  │
 │  tool/Tool   │ │  memory/       │
-│  tool/ToolRegistry│ ContextMemory│
-│  tool/impl/  │ │  4 个 Store    │
-│   11 个 Tool │ └────────────────┘
+│  tool/ToolRegistry│ MemoryService │ ← 短期+长期记忆门面
+│  tool/impl/  │ │  ContextMemory │ ← 媒体/暂存门面
+│   14 个 Tool │ │  TraceStore(H2)│ ← Agent 链路追踪
 │  tool/support/ Outbound*
 └──────┬───────┘
        ▼
@@ -97,13 +97,26 @@ com.example.demo
 │   │       ├── ToolListTool.java
 │   │       └── VoiceTool.java           统一音色/TTS（action=list|set|reply|repeat）
 │   └── memory/
-│       ├── ContextMemory.java           门面
-│       ├── ConversationStore.java
+│       ├── MemoryService.java           记忆门面（短期 Redis + 长期 PG）
+│       ├── ContextMemory.java           媒体/暂存门面
+│       ├── ConversationStore.java       短期对话逻辑
+│       ├── ConversationRepository.java  短期持久化接口
+│       ├── redis/RedisConversationRepository.java
+│       ├── longterm/
+│       │   ├── LongTermMemoryRepository.java
+│       │   ├── PgvectorLongTermMemoryRepository.java
+│       │   ├── EmbeddingService.java
+│       │   ├── RememberIntentDetector.java
+│       │   └── LongTermMemoryExtractor.java
+│       ├── h2/TraceStore.java           Agent 链路追踪（H2）
 │       ├── PendingImageStore.java
 │       ├── PendingVoiceStore.java
+│       ├── PendingFileStore.java
 │       ├── VoiceReplyOptionsStore.java
-│       ├── OutboundImageStore.java       生图/搜图 fallback 字节暂存
-│       ├── ReplyClientStore.java         请求级 ILinkClient 绑定
+│       ├── OutboundImageStore.java
+│       ├── OutboundFileStore.java
+│       ├── ReplyClientStore.java
+│       ├── DeferredReplyStore.java
 │       ├── PendingImage.java
 │       ├── PendingVoiceData.java
 │       └── VoiceReplyOptions.java
@@ -127,8 +140,8 @@ llmService.chat(userId, "北京天气怎么样", "北京天气怎么样")
 LlmService 循环:
   第1轮: buildOpenAiTools → LlmClient → tool_calls: weather({"city":"北京"})
          ToolRegistry.execute → WeatherService
-  第2轮: PromptBuilder(含工具结果) → LlmClient → 自然语言回复
-         contextMemory.append() 存入历史
+  第2轮: PromptBuilder(长期记忆 + 短期历史 + 工具结果) → LlmClient → 自然语言回复
+         memoryService.append() 存入短期历史（Redis）
     ↓
 replyService.replyPreferringVoice(ctx, reply, false) → 文字回复
 ```
@@ -163,6 +176,22 @@ ChatHandler @10:
 ```
 用户 "voice 女声" → VoiceHandler @2（不经 LLM）
     → VoicePreferenceService.switchByKeyword → ctx.reply()
+```
+
+### 3.5 长期记忆（「记住」+ Prompt 召回）
+
+```
+用户 "记住我不吃辣"
+    ↓
+ChatHandler → llmService.chat() → 正常回复
+    ↓
+RememberIntentDetector 匹配 → LongTermMemoryExtractor（异步）
+    → LLM 从对话历史提取事实 → memoryService.remember() → PostgreSQL pgvector
+
+后续任意对话：
+PromptBuilder.buildPrompt()
+    → memoryService.buildLongTermContext(userId, query)  // 语义 recall
+    → memoryService.buildHistory(userId)                  // Redis 短期历史
 ```
 
 ---
@@ -228,7 +257,23 @@ Semaphore(500) 限流；CompletableFuture 链保证同用户串行
 | 配置项 | 默认值 | 说明 |
 |--------|--------|------|
 | `agent.image.wait` | 30s | 图片追问超时 |
-| `agent.memory.ttl` | 2h | 对话记忆过期 |
+| `agent.memory.ttl` | 2h | 短期记忆 Redis key TTL |
+| `agent.memory.storage-rounds` | 100 | 短期存储最多轮数 |
+| `agent.memory.prompt-rounds` | 10 | 喂给 LLM 的短期轮数 |
+| `spring.data.redis.host` | localhost | 短期记忆 Redis |
+| `agent.memory.long-term.enabled` | false | 长期记忆开关 |
+| `agent.memory.long-term.jdbc-url` | — | PostgreSQL（pgvector） |
+| `agent.memory.long-term.embedding.api.key` | — | Embedding API Key |
+| `agent.memory.long-term.recall-limit` | 5 | Prompt 召回条数 |
 | `agent.reply.voice.max-chars` | 500 | 语音回复最大字数 |
 | `llm.text.model` | deepseek-chat | 文本模型 |
 | `llm.vision.model` | qwen3.7-plus | 视觉模型 |
+
+## 八、记忆存储分工
+
+| 类型 | 存储 | 门面 | 说明 |
+|------|------|------|------|
+| 短期对话 | Redis LIST | `MemoryService` | 最近 100 轮存、10 轮进 Prompt |
+| 长期事实 | PostgreSQL + pgvector | `MemoryService` | 用户「记住」后异步提取入库；Prompt 语义 recall |
+| 媒体暂存 | 进程内 Store | `ContextMemory` | 图片/语音/文件/TTS/outbound 等 |
+| Agent Trace | H2 文件库 | `TraceStore` | 链路追踪，与对话记忆分离 |

@@ -1,47 +1,78 @@
 package com.example.demo.agent.memory;
 
-import com.example.demo.agent.memory.h2.H2ConversationRepository;
+import com.example.demo.agent.memory.redis.RedisConversationRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.data.redis.core.ListOperations;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import tools.jackson.databind.ObjectMapper;
 
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
 
 /**
- * 持久化层为唯一读源：重启或新建 Store 后仍能从 H2 恢复。
+ * 持久化层为唯一读源：新建 Store 后仍能从 Redis 恢复。
  */
 class ConversationStorePersistenceTest {
 
-    private H2ConversationRepository repository;
+    private final List<String> backing = new ArrayList<>();
+    private RedisConversationRepository repository;
     private ConversationStore store;
 
     @BeforeEach
     void setUp() {
-        DriverManagerDataSource ds = new DriverManagerDataSource(
-                "jdbc:h2:mem:conv_unit;DB_CLOSE_DELAY=-1", "sa", "");
-        JdbcTemplate jdbc = new JdbcTemplate(ds);
-        jdbc.execute("""
-                CREATE TABLE IF NOT EXISTS conversations (
-                    id BIGINT AUTO_INCREMENT PRIMARY KEY,
-                    user_id VARCHAR(128) NOT NULL,
-                    role VARCHAR(16) NOT NULL,
-                    content TEXT NOT NULL,
-                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-                )
-                """);
-        repository = new H2ConversationRepository(jdbc);
+        backing.clear();
+        StringRedisTemplate redis = mock(StringRedisTemplate.class);
+        @SuppressWarnings("unchecked")
+        ListOperations<String, String> listOps = mock(ListOperations.class);
+        when(redis.opsForList()).thenReturn(listOps);
+
+        when(listOps.rightPush(anyString(), anyString())).thenAnswer(invocation -> {
+            backing.add(invocation.getArgument(1));
+            return (long) backing.size();
+        });
+        doAnswer(invocation -> {
+            long start = invocation.getArgument(1);
+            if (start < 0) {
+                int keep = (int) -start;
+                while (backing.size() > keep) {
+                    backing.remove(0);
+                }
+            }
+            return null;
+        }).when(listOps).trim(anyString(), anyLong(), anyLong());
+        when(listOps.range(anyString(), anyLong(), anyLong())).thenAnswer(invocation -> {
+            long start = invocation.getArgument(1);
+            long end = invocation.getArgument(2);
+            if (backing.isEmpty()) {
+                return List.of();
+            }
+            int size = backing.size();
+            int from = start >= 0 ? (int) start : Math.max(0, size + (int) start);
+            int to = end >= 0 ? (int) end : size + (int) end;
+            from = Math.max(0, Math.min(from, size - 1));
+            to = Math.max(from, Math.min(to, size - 1));
+            return new ArrayList<>(backing.subList(from, to + 1));
+        });
+        when(redis.expire(anyString(), anyLong(), any(TimeUnit.class))).thenReturn(true);
+
         Clock clock = Clock.fixed(Instant.parse("2026-01-01T00:00:00Z"), ZoneOffset.UTC);
+        repository = new RedisConversationRepository(
+                redis, new ObjectMapper(), clock, Duration.ofHours(1), 100, false);
         store = new ConversationStore(clock, Duration.ofHours(1), 100, 100, 10, repository);
     }
 
     @Test
-    void buildHistory_loadsFromH2AfterSimulatedRestart() {
+    void buildHistory_loadsFromRedisAfterSimulatedRestart() {
         store.append("user", "问题1", "回答1");
 
         ConversationStore restarted = new ConversationStore(

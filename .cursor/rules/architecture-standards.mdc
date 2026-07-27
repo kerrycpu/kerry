@@ -21,7 +21,7 @@ alwaysApply: true
 - **Handler**：实现 `MessageHandler`，用 `@Order` 控制责任链顺序；精准命令排前，ChatHandler 兜底
 - **Tool**：实现 `Tool` 接口，放 `agent/tool/impl/`，Spring 自动注册；业务逻辑在 `service/`
 - **第三方 API**：只在 `service/` 调用，Handler/Tool 做薄适配
-- **Memory**：`ContextMemory` 为门面，专用 Store 负责对话/图片/语音/TTS 暂存
+- **Memory**：`MemoryService` 负责对话记忆（短期 Redis + 长期 PG）；`ContextMemory` 负责媒体/暂存；`TraceStore` 负责 H2 链路追踪
 - **回复**：即时反馈用 `ctx.reply()`，LLM 最终回复用 `ReplyService`
 
 ## 新增功能时

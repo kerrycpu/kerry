@@ -13,6 +13,7 @@ import com.example.demo.agent.llm.LlmClient.LlmResponse;
 import com.example.demo.agent.llm.LlmService;
 import com.example.demo.agent.llm.LlmService.ChatResult;
 import com.example.demo.agent.memory.ContextMemory;
+import com.example.demo.agent.memory.MemoryService;
 import com.example.demo.agent.trace.AgentTraceRecorder;
 import com.github.wechat.ilink.sdk.ILinkClient;
 
@@ -61,6 +62,8 @@ class ChatHandlerTest {
 
     private ILinkClient client;
 
+    private MemoryService memoryService;
+
     private ContextMemory contextMemory;
 
     private ReplyService replyService;
@@ -91,6 +94,8 @@ class ChatHandlerTest {
 
         Clock clock = Clock.fixed(Instant.parse("2026-01-01T00:00:00Z"), ZoneOffset.UTC);
 
+        memoryService = new MemoryService(clock, Duration.ofHours(1), 100);
+
         contextMemory = new ContextMemory(clock, Duration.ofHours(1), 100);
 
         ImageFlowService imageFlowService = new ImageFlowService(
@@ -98,8 +103,8 @@ class ChatHandlerTest {
         FileFlowService fileFlowService = new FileFlowService(
                 contextMemory, mock(FileExtractionService.class), llmService,
                 taskScheduler, clock, Duration.ofSeconds(15));
-        handler = new ChatHandler(llmService, contextMemory, replyService,
-                imageFlowService, fileFlowService, mock(AgentTraceRecorder.class), 10_485_760);
+        handler = new ChatHandler(llmService, memoryService, contextMemory, replyService,
+                imageFlowService, fileFlowService, mock(AgentTraceRecorder.class), 10_485_760, null);
 
     }
 

@@ -3,10 +3,10 @@ package com.example.demo.agent.memory.redis;
 import com.example.demo.agent.memory.ConversationMessage;
 import com.example.demo.agent.memory.ConversationRepository;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.stereotype.Repository;
+import org.springframework.stereotype.Component;
 import tools.jackson.databind.ObjectMapper;
 
 import java.time.Clock;
@@ -19,8 +19,7 @@ import java.util.concurrent.TimeUnit;
  * Redis 对话历史：LIST 存 JSON，LTRIM 保留最近 N 轮，TTL 滑动过期。
  */
 @Slf4j
-@Repository
-@ConditionalOnProperty(name = "agent.memory.backend", havingValue = "redis")
+@Component
 public class RedisConversationRepository implements ConversationRepository {
 
     private static final String KEY_PREFIX = "chat:";
@@ -38,6 +37,7 @@ public class RedisConversationRepository implements ConversationRepository {
      * @param ttl                会话过期时长
      * @param storageRounds      最多保留对话轮数（每轮 user+assistant 两条）
      */
+    @Autowired
     public RedisConversationRepository(
             StringRedisTemplate redis,
             ObjectMapper objectMapper,
@@ -52,7 +52,7 @@ public class RedisConversationRepository implements ConversationRepository {
     }
 
     /** 测试用：指定存储上限。 */
-    RedisConversationRepository(
+    public RedisConversationRepository(
             StringRedisTemplate redis,
             ObjectMapper objectMapper,
             Clock clock,
