@@ -21,6 +21,8 @@ class PromptBuilderTest {
         MemoryService memory = mock(MemoryService.class);
         when(memory.buildHistory("user")).thenReturn("");
         when(memory.buildLongTermContext("user", "今天有什么新闻")).thenReturn("");
+        when(memory.buildLastTaskContext("user")).thenReturn("");
+        when(memory.buildSummary("user")).thenReturn("");
         PromptBuilder builder = new PromptBuilder(memory, FIXED_CLOCK);
 
         String prompt = builder.buildPrompt("user", "今天有什么新闻", List.of());

@@ -48,7 +48,7 @@ public class PromptBuilder {
 
     private final Clock clock;
 
-    private static final int MAX_ROUNDS = 5;
+    private static final int MAX_ROUNDS = 7;
 
 
 
@@ -147,12 +147,19 @@ public class PromptBuilder {
             sb.append(longTermContext).append("\n\n");
         }
 
+        String lastTaskCtx = memoryService.buildLastTaskContext(userId);
+        if (!lastTaskCtx.isBlank()) {
+            sb.append(lastTaskCtx).append("\n\n");
+        }
+
+        String summary = memoryService.buildSummary(userId);
+        if (!summary.isBlank()) {
+            sb.append("对话摘要：").append(summary).append("\n\n");
+        }
+
         // 历史对话
-
         if (!history.isEmpty()) {
-
             sb.append(history).append("\n");
-
         }
 
 

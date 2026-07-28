@@ -48,13 +48,30 @@ public class PgvectorLongTermMemoryRepository implements LongTermMemoryRepositor
     }
 
     @Override
-    public void save(String userId, String fact, float[] embedding) {
+    public void save(String userId, String fact, float[] embedding, String type) {
         try {
             jdbc.update(
-                    "INSERT INTO long_term_memories (user_id, fact, embedding) VALUES (?, ?, ?::vector)",
-                    userId, fact, toVectorLiteral(embedding));
+                    "INSERT INTO long_term_memories (user_id, fact, embedding, type) VALUES (?, ?, ?::vector, ?)",
+                    userId, fact, toVectorLiteral(embedding), type);
         } catch (Exception e) {
             log.error("长期记忆写入失败 userId={}: {}", userId, e.getMessage());
+        }
+    }
+
+    @Override
+    public List<String> searchSimilarByType(String userId, float[] queryEmbedding, int limit, String type) {
+        try {
+            return jdbc.query("""
+                            SELECT fact FROM long_term_memories
+                            WHERE user_id = ? AND type = ?
+                            ORDER BY embedding <=> ?::vector
+                            LIMIT ?
+                            """,
+                    (rs, rowNum) -> rs.getString("fact"),
+                    userId, type, toVectorLiteral(queryEmbedding), Math.max(limit, 1));
+        } catch (Exception e) {
+            log.error("长期记忆检索失败 userId={} type={}: {}", userId, type, e.getMessage());
+            return List.of();
         }
     }
 

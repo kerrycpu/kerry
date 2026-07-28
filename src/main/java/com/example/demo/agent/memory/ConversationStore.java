@@ -1,5 +1,7 @@
 package com.example.demo.agent.memory;
 
+import com.example.demo.agent.llm.SummaryService;
+
 import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -33,6 +35,8 @@ final class ConversationStore {
     private final int promptRounds;
     private final ConversationRepository repository;
     private final boolean repositoryBacked;
+    private final SummaryService summaryService;
+    private final int rollingThresholdRounds;
 
     ConversationStore(
             Clock clock,
@@ -40,7 +44,9 @@ final class ConversationStore {
             int maxUsers,
             int storageRounds,
             int promptRounds,
-            ConversationRepository repository) {
+            ConversationRepository repository,
+            SummaryService summaryService,
+            int rollingThresholdRounds) {
         this.clock = clock;
         this.memoryTtl = memoryTtl;
         this.maxUsers = maxUsers;
@@ -48,19 +54,22 @@ final class ConversationStore {
         this.promptRounds = Math.max(promptRounds, 1);
         this.repository = repository;
         this.repositoryBacked = repository != null;
+        this.summaryService = summaryService;
+        this.rollingThresholdRounds = Math.max(rollingThresholdRounds, 1);
     }
 
     /**
-     * 测试用：不接入持久化，默认 storage=100、prompt=10。
+     * 测试用：不接入持久化和摘要，默认 storage=100、prompt=10。
      */
     ConversationStore(Clock clock, Duration memoryTtl, int maxUsers) {
-        this(clock, memoryTtl, maxUsers, DEFAULT_STORAGE_ROUNDS, DEFAULT_PROMPT_ROUNDS, null);
+        this(clock, memoryTtl, maxUsers, DEFAULT_STORAGE_ROUNDS, DEFAULT_PROMPT_ROUNDS, null, null, 20);
     }
 
     synchronized void append(String userId, String userMsg, String assistantMsg) {
         if (repositoryBacked) {
             repository.append(userId, "user", userMsg);
             repository.append(userId, "assistant", assistantMsg);
+            tryTriggerSummary(userId);
             return;
         }
 
@@ -106,10 +115,64 @@ final class ConversationStore {
         return "";
     }
 
+    synchronized String buildSummary(String userId) {
+        if (repositoryBacked) {
+            return repository.getSummary(userId);
+        }
+        return "";
+    }
+
     synchronized void cleanupExpired() {
         if (!repositoryBacked) {
             removeExpired(clock.millis());
         }
+    }
+
+    private void tryTriggerSummary(String userId) {
+        if (summaryService == null) {
+            return;
+        }
+        int totalRounds = repository.countMessages(userId) / 2;
+        if (totalRounds <= rollingThresholdRounds) {
+            return;
+        }
+
+        // 取最早 5 轮（10 条消息）
+        List<String> oldest = new ArrayList<>();
+        for (int i = 0; i < 10; i++) {
+            String msg = repository.popOldestMessage(userId);
+            if (msg == null) {
+                break;
+            }
+            oldest.add(msg);
+        }
+        if (oldest.isEmpty()) {
+            return;
+        }
+
+        String dialogue = formatDialogue(oldest);
+        String oldSummary = repository.getSummary(userId);
+        String newSummary;
+        if (oldSummary != null && !oldSummary.isBlank()) {
+            newSummary = summaryService.mergeSummary(oldSummary, dialogue);
+        } else {
+            newSummary = summaryService.summarizeDialogue(dialogue);
+        }
+
+        if (!newSummary.isBlank()) {
+            repository.saveSummary(userId, newSummary);
+        }
+    }
+
+    private String formatDialogue(List<String> rawMessages) {
+        // rawMessages 是 JSON，简单拼接让 LLM 自己理解
+        StringBuilder sb = new StringBuilder();
+        for (String msg : rawMessages) {
+            if (msg != null) {
+                sb.append(msg).append("\n");
+            }
+        }
+        return sb.toString();
     }
 
     private List<Message> loadFromRepository(String userId, int maxRounds) {

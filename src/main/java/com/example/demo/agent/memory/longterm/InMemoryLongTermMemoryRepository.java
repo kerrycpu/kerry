@@ -12,14 +12,20 @@ public final class InMemoryLongTermMemoryRepository implements LongTermMemoryRep
     private final List<Entry> store = new CopyOnWriteArrayList<>();
 
     @Override
-    public void save(String userId, String fact, float[] embedding) {
-        store.add(new Entry(userId, fact, embedding));
+    public void save(String userId, String fact, float[] embedding, String type) {
+        store.add(new Entry(userId, fact, embedding, type));
     }
 
     @Override
     public List<String> searchSimilar(String userId, float[] queryEmbedding, int limit) {
+        return searchSimilarByType(userId, queryEmbedding, limit, null);
+    }
+
+    @Override
+    public List<String> searchSimilarByType(String userId, float[] queryEmbedding, int limit, String type) {
         return store.stream()
                 .filter(entry -> entry.userId.equals(userId))
+                .filter(entry -> type == null || type.equals(entry.type))
                 .sorted(Comparator.comparingDouble(entry -> -cosineSimilarity(queryEmbedding, entry.embedding)))
                 .limit(Math.max(limit, 1))
                 .map(entry -> entry.fact)
@@ -44,5 +50,5 @@ public final class InMemoryLongTermMemoryRepository implements LongTermMemoryRep
         return dot / (Math.sqrt(normA) * Math.sqrt(normB));
     }
 
-    private record Entry(String userId, String fact, float[] embedding) {}
+    private record Entry(String userId, String fact, float[] embedding, String type) {}
 }

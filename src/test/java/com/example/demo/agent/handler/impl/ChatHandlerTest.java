@@ -216,6 +216,34 @@ class ChatHandlerTest {
 
     @Test
 
+    void skipsReplyWhenPendingMessageDetected() throws Exception {
+
+        when(llmService.chat(eq("user"), eq("你好"), eq("你好")))
+
+                .thenReturn(ChatResult.success("你好呀"));
+
+
+
+        AgentContext ctx = new AgentContext(
+
+                "user", "你好", client, null, null, 0, 8000, null, null, null,
+
+                () -> true);
+
+
+
+        handler.handle(ctx);
+
+
+
+        verify(replyService, never()).replyPreferringVoice(any(), anyString(), anyBoolean(), any());
+
+    }
+
+
+
+    @Test
+
     void llmFailure_returnsErrorReply() throws Exception {
 
         when(llmService.chat(eq("user"), eq("你好"), eq("你好")))

@@ -92,7 +92,8 @@ public class AgentDispatcher {
         traceRecorder.begin(msg.getFrom_user_id(), displayText, messageType);
 
         AgentContext ctx = new AgentContext(msg.getFrom_user_id(), displayText, client,
-                imageBytes, voiceBytes, encodeType, sampleRate, fileBytes, fileName, traceRecorder);
+                imageBytes, voiceBytes, encodeType, sampleRate, fileBytes, fileName, traceRecorder,
+                PendingMessageCheck.get());
 
         // 6. 责任链遍历：第一个 matches() 返回 true 的 Handler 执行后即停止
         try {

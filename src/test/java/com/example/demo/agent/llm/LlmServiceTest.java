@@ -43,6 +43,8 @@ class LlmServiceTest {
         assertTrue(result.success());
         assertEquals("reply", result.content());
         verify(memoryService).append("user", "hello", "reply");
+        verify(memoryService).recordWorkMemory(eq("user"), eq("hello"), anyList());
+        verify(memoryService).recordWorkMemory(eq("user"), eq("hello"), anyList());
     }
 
     @Test

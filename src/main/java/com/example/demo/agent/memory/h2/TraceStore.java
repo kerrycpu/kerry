@@ -69,7 +69,15 @@ public class TraceStore {
                     session.totalLatencyMs(),
                     eventsJson);
         } catch (Exception e) {
-            log.error("H2 链路追踪写入失败 userId={}: {}", session.getUserId(), e.getMessage());
+            log.error("H2 链路追踪写入失败 userId={}: {}", session.getUserId(), e.getMessage(), rootCause(e));
         }
+    }
+
+    private static Throwable rootCause(Throwable error) {
+        Throwable cause = error;
+        while (cause.getCause() != null) {
+            cause = cause.getCause();
+        }
+        return cause == error ? error : cause;
     }
 }

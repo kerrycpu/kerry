@@ -4,6 +4,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.redis.core.ListOperations;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.ValueOperations;
 import tools.jackson.databind.ObjectMapper;
 
 import java.time.Clock;
@@ -24,15 +25,27 @@ import static org.mockito.Mockito.*;
 class RedisConversationRepositoryTest {
 
     private final List<String> backing = new ArrayList<>();
+    private final java.util.Map<String, String> summaryBacking = new java.util.HashMap<>();
     private RedisConversationRepository repository;
 
     @BeforeEach
     void setUp() {
         backing.clear();
+        summaryBacking.clear();
         StringRedisTemplate redis = mock(StringRedisTemplate.class);
         @SuppressWarnings("unchecked")
         ListOperations<String, String> listOps = mock(ListOperations.class);
+        @SuppressWarnings("unchecked")
+        ValueOperations<String, String> valueOps = mock(ValueOperations.class);
         when(redis.opsForList()).thenReturn(listOps);
+        when(redis.opsForValue()).thenReturn(valueOps);
+
+        when(valueOps.get(anyString())).thenAnswer(invocation ->
+                summaryBacking.get(invocation.getArgument(0)));
+        doAnswer(invocation -> {
+            summaryBacking.put(invocation.getArgument(0), invocation.getArgument(1));
+            return null;
+        }).when(valueOps).set(anyString(), anyString());
 
         when(listOps.rightPush(anyString(), anyString())).thenAnswer(invocation -> {
             backing.add(invocation.getArgument(1));
@@ -90,5 +103,13 @@ class RedisConversationRepositoryTest {
         var messages = repository.loadRecent("user", 100);
         assertEquals(200, messages.size());
         assertEquals("q5", messages.getFirst().content());
+    }
+
+    @Test
+    void summarySaveAndLoad() {
+        assertEquals("", repository.getSummary("user-a"));
+
+        repository.saveSummary("user-a", "此前讨论了天气和火车票");
+        assertEquals("此前讨论了天气和火车票", repository.getSummary("user-a"));
     }
 }

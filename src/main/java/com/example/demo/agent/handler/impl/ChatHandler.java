@@ -187,6 +187,10 @@ public class ChatHandler implements MessageHandler {
     }
 
     private void sendReply(AgentContext ctx, String reply) throws IOException {
+        if (ctx.hasPendingMessage()) {
+            log.info("检测到用户追加，跳过本次回复 userId={}", ctx.getFromUserId());
+            return;
+        }
         String userId = ctx.getFromUserId();
         ContextMemory.OutboundFile outFile = contextMemory.takeOutboundFile(userId);
         if (outFile != null) {

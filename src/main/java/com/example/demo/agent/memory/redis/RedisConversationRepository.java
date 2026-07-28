@@ -116,6 +116,30 @@ public class RedisConversationRepository implements ConversationRepository {
         return "";
     }
 
+    @Override
+    public String getSummary(String userId) {
+        String value = redis.opsForValue().get(summaryKey(userId));
+        return value != null ? value : "";
+    }
+
+    @Override
+    public void saveSummary(String userId, String summary) {
+        String key = summaryKey(userId);
+        redis.opsForValue().set(key, summary);
+        redis.expire(key, ttl.toSeconds(), TimeUnit.SECONDS);
+    }
+
+    @Override
+    public int countMessages(String userId) {
+        Long size = redis.opsForList().size(key(userId));
+        return size == null ? 0 : size.intValue();
+    }
+
+    @Override
+    public String popOldestMessage(String userId) {
+        return redis.opsForList().leftPop(key(userId));
+    }
+
     private void refreshTtl(String redisKey) {
         redis.expire(redisKey, ttl.toSeconds(), TimeUnit.SECONDS);
     }
@@ -131,6 +155,10 @@ public class RedisConversationRepository implements ConversationRepository {
 
     private static String key(String userId) {
         return KEY_PREFIX + userId + ":msgs";
+    }
+
+    private static String summaryKey(String userId) {
+        return KEY_PREFIX + userId + ":summary";
     }
 
     private record StoredMessage(String role, String content, long ts) {}

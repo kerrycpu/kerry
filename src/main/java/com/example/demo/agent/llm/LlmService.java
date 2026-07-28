@@ -18,7 +18,7 @@ import java.util.Map;
 @Service
 public class LlmService {
 
-    private static final int MAX_LOOPS = 5;
+    private static final int MAX_LOOPS = 7;
 
     private final LlmClient llmClient;
     private final PromptBuilder promptBuilder;
@@ -97,6 +97,7 @@ public class LlmService {
                     log.info("LLM 直接回复");
                     traceRecorder.text("llm_reply", response.content());
                     memoryService.append(userId, userMessage, response.content());
+                    persistWorkMemory(userId, userMessage, toolResults);
                     traceRecorder.setFinalReply(response.content());
                     return ChatResult.success(response.content());
                 }
@@ -108,6 +109,7 @@ public class LlmService {
             LlmResponse finalResp = llmClient.call(finalPrompt);
             traceRecorder.text("llm_reply", finalResp.content());
             memoryService.append(userId, userMessage, finalResp.content());
+            persistWorkMemory(userId, userMessage, toolResults);
             traceRecorder.setFinalReply(finalResp.content());
             return ChatResult.success(finalResp.content());
 
@@ -117,6 +119,14 @@ public class LlmService {
             return ChatResult.failure();
         } finally {
             log.info("LATENCY stage=llm_total llmTotalMs={}", elapsed(totalStarted));
+        }
+    }
+
+    private void persistWorkMemory(
+            String userId, String userMessage, List<PromptBuilder.ToolResult> toolResults) {
+        memoryService.recordWorkMemory(userId, userMessage, toolResults);
+        if (toolResults.size() >= 5) {
+            memoryService.saveWorkflow(userId, memoryService.buildWorkflowFact(userMessage, toolResults));
         }
     }
 

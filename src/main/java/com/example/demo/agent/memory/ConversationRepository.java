@@ -30,4 +30,34 @@ public interface ConversationRepository {
      * @return 最近一条 assistant 消息；无则空字符串
      */
     String getLastAssistantReply(String userId);
+
+    /**
+     * 读取滚动摘要文本。
+     *
+     * @param userId 用户 ID
+     * @return 摘要内容；无记录时返回空字符串
+     */
+    String getSummary(String userId);
+
+    /**
+     * 保存或更新滚动摘要，TTL 与对话历史一致。
+     *
+     * @param userId  用户 ID
+     * @param summary 摘要正文
+     */
+    void saveSummary(String userId, String summary);
+
+    /**
+     * @param userId 用户 ID
+     * @return 当前存储的对话消息总条数
+     */
+    int countMessages(String userId);
+
+    /**
+     * 弹出并删除最早一条消息。
+     *
+     * @param userId 用户 ID
+     * @return 消息 JSON；无消息时返回 null
+     */
+    String popOldestMessage(String userId);
 }

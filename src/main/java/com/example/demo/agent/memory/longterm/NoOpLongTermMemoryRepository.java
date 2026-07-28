@@ -13,11 +13,16 @@ import java.util.List;
 public class NoOpLongTermMemoryRepository implements LongTermMemoryRepository {
 
     @Override
-    public void save(String userId, String fact, float[] embedding) {
+    public void save(String userId, String fact, float[] embedding, String type) {
     }
 
     @Override
     public List<String> searchSimilar(String userId, float[] queryEmbedding, int limit) {
+        return List.of();
+    }
+
+    @Override
+    public List<String> searchSimilarByType(String userId, float[] queryEmbedding, int limit, String type) {
         return List.of();
     }
 }

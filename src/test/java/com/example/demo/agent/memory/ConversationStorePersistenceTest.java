@@ -68,7 +68,7 @@ class ConversationStorePersistenceTest {
         Clock clock = Clock.fixed(Instant.parse("2026-01-01T00:00:00Z"), ZoneOffset.UTC);
         repository = new RedisConversationRepository(
                 redis, new ObjectMapper(), clock, Duration.ofHours(1), 100, false);
-        store = new ConversationStore(clock, Duration.ofHours(1), 100, 100, 10, repository);
+        store = new ConversationStore(clock, Duration.ofHours(1), 100, 100, 10, repository, null, 20);
     }
 
     @Test
@@ -76,7 +76,7 @@ class ConversationStorePersistenceTest {
         store.append("user", "问题1", "回答1");
 
         ConversationStore restarted = new ConversationStore(
-                Clock.systemUTC(), Duration.ofHours(1), 100, 100, 10, repository);
+                Clock.systemUTC(), Duration.ofHours(1), 100, 100, 10, repository, null, 20);
 
         String history = restarted.buildHistory("user");
         assertTrue(history.contains("问题1"));
@@ -104,7 +104,7 @@ class ConversationStorePersistenceTest {
         assertEquals("最新回答", store.getLastAssistantReply("user"));
 
         ConversationStore fresh = new ConversationStore(
-                Clock.systemUTC(), Duration.ofHours(1), 100, 100, 10, repository);
+                Clock.systemUTC(), Duration.ofHours(1), 100, 100, 10, repository, null, 20);
         assertEquals("最新回答", fresh.getLastAssistantReply("user"));
     }
 

@@ -6,6 +6,7 @@ import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 
 import java.io.IOException;
+import java.util.function.Supplier;
 
 /**
  * 消息上下文：将 SDK 消息内容与回复能力捆绑为一个对象，Handler 只和它交互。
@@ -26,12 +27,23 @@ public class AgentContext {
     /** 文件名（含后缀，如 contract.pdf），无文件时为 {@code null} */
     private final String fileName;
     private final AgentTraceRecorder traceRecorder;
+    private final Supplier<Boolean> hasPendingMessageChecker;
 
     public AgentContext(String fromUserId, String content, ILinkClient client,
                         byte[] imageBytes, byte[] voiceBytes,
                         int voiceEncodeType, int voiceSampleRate,
                         byte[] fileBytes, String fileName,
                         AgentTraceRecorder traceRecorder) {
+        this(fromUserId, content, client, imageBytes, voiceBytes, voiceEncodeType, voiceSampleRate,
+                fileBytes, fileName, traceRecorder, null);
+    }
+
+    public AgentContext(String fromUserId, String content, ILinkClient client,
+                        byte[] imageBytes, byte[] voiceBytes,
+                        int voiceEncodeType, int voiceSampleRate,
+                        byte[] fileBytes, String fileName,
+                        AgentTraceRecorder traceRecorder,
+                        Supplier<Boolean> hasPendingMessageChecker) {
         this.fromUserId = fromUserId;
         this.content = content;
         this.client = client;
@@ -42,6 +54,14 @@ public class AgentContext {
         this.fileBytes = fileBytes;
         this.fileName = fileName;
         this.traceRecorder = traceRecorder;
+        this.hasPendingMessageChecker = hasPendingMessageChecker;
+    }
+
+    /**
+     * @return 同用户是否仍有排队追加消息（回复前应跳过发送）
+     */
+    public boolean hasPendingMessage() {
+        return hasPendingMessageChecker != null && Boolean.TRUE.equals(hasPendingMessageChecker.get());
     }
 
     public boolean hasImage() { return imageBytes != null && imageBytes.length > 0; }
