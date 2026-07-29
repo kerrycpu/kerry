@@ -4,10 +4,10 @@ import com.example.demo.agent.extraction.MessageExtractor;
 import com.example.demo.agent.extraction.MessageExtractor.ExtractedMessage;
 import com.example.demo.agent.extraction.MessageExtractor.VoiceInfo;
 import com.example.demo.agent.handler.MessageHandler;
+import com.example.demo.agent.skill.SkillExecutor;
 import com.example.demo.agent.trace.AgentTraceRecorder;
 import com.github.wechat.ilink.sdk.ILinkClient;
 import com.github.wechat.ilink.sdk.core.model.WeixinMessage;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
@@ -31,13 +31,23 @@ import java.util.List;
  */
 @Slf4j
 @Component
-@RequiredArgsConstructor
 public class AgentDispatcher {
 
     private final MessageExtractor messageExtractor;
     /** Spring 自动收集所有 MessageHandler 实现，按 {@code @Order} 排序 */
     private final List<MessageHandler> handlers;
     private final AgentTraceRecorder traceRecorder;
+    private final SkillExecutor skillExecutor;
+
+    public AgentDispatcher(MessageExtractor messageExtractor,
+                           List<MessageHandler> handlers,
+                           AgentTraceRecorder traceRecorder,
+                           SkillExecutor skillExecutor) {
+        this.messageExtractor = messageExtractor;
+        this.handlers = handlers;
+        this.traceRecorder = traceRecorder;
+        this.skillExecutor = skillExecutor;
+    }
 
     /**
      * SDK 消息入口。
@@ -95,7 +105,21 @@ public class AgentDispatcher {
                 imageBytes, voiceBytes, encodeType, sampleRate, fileBytes, fileName, traceRecorder,
                 PendingMessageCheck.get());
 
-        // 6. 责任链遍历：第一个 matches() 返回 true 的 Handler 执行后即停止
+        // 6. Skill 工作流匹配（仅文字消息，≥5 字）
+        if (text != null && text.length() >= 5 && imageBytes == null && fileBytes == null) {
+            try {
+                if (skillExecutor.tryHandle(ctx.getFromUserId(), text, client)) {
+                    log.info("Skill 已接管 userId={}", ctx.getFromUserId());
+                    traceRecorder.mark("skill");
+                    traceRecorder.finish();
+                    return;
+                }
+            } catch (Exception e) {
+                log.error("Skill 匹配失败，回退正常流程: {}", e.getMessage());
+            }
+        }
+
+        // 7. 责任链遍历：第一个 matches() 返回 true 的 Handler 执行后即停止
         try {
             for (MessageHandler handler : handlers) {
                 if (handler.matches(displayText)) {
