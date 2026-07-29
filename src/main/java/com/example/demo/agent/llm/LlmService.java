@@ -53,7 +53,7 @@ public class LlmService {
                 log.info("第 {} 轮", round + 1);
                 traceRecorder.mark("llm");
 
-                String prompt = promptBuilder.buildPrompt(userId, promptContent, toolResults);
+                String prompt = promptBuilder.buildPrompt(userId, userMessage, promptContent, toolResults);
                 List<Map<String, Object>> tools = filterToolsAfterKaiqiu(
                         toolRegistry.buildOpenAiTools(userId, userMessage), toolResults);
 

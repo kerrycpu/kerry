@@ -18,6 +18,7 @@ import com.example.demo.service.reply.ReplyService;
 import com.example.demo.service.speech.voice.VoiceProfile;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
@@ -25,6 +26,7 @@ import org.springframework.stereotype.Component;
 import java.io.IOException;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.Executor;
 
 @Order(10)
 @Slf4j
@@ -40,6 +42,7 @@ public class ChatHandler implements MessageHandler {
     private final int maxFileBytes;
     private final AgentTraceRecorder traceRecorder;
     private final LongTermMemoryExtractor longTermMemoryExtractor;
+    private final Executor executor;
 
     public ChatHandler(LlmService llmService, MemoryService memoryService,
                        ContextMemory contextMemory,
@@ -47,7 +50,8 @@ public class ChatHandler implements MessageHandler {
                        FileFlowService fileFlowService,
                        AgentTraceRecorder traceRecorder,
                        @Value("${agent.file.max-bytes:10485760}") int maxFileBytes,
-                       @Autowired(required = false) LongTermMemoryExtractor longTermMemoryExtractor) {
+                       @Autowired(required = false) LongTermMemoryExtractor longTermMemoryExtractor,
+                       @Qualifier("messageTaskExecutor") Executor executor) {
         this.llmService = llmService;
         this.memoryService = memoryService;
         this.contextMemory = contextMemory;
@@ -57,6 +61,7 @@ public class ChatHandler implements MessageHandler {
         this.traceRecorder = traceRecorder;
         this.maxFileBytes = maxFileBytes;
         this.longTermMemoryExtractor = longTermMemoryExtractor;
+        this.executor = executor;
     }
 
     @Override
@@ -94,6 +99,8 @@ public class ChatHandler implements MessageHandler {
                 return;
             }
             contextMemory.savePendingFile(userId, ctx.getFileBytes(), fileName);
+            // 异步入库到知识库（RAG）
+            scheduleKnowledgeIngest(userId, fileName, ctx.getFileBytes());
             if (fileFlowService.isPureFileMessage(userMessage)) {
                 traceRecorder.mark("file_wait");
                 memoryService.append(userId, "[文件消息]",
@@ -224,5 +231,18 @@ public class ChatHandler implements MessageHandler {
             sb.append("\n用户附带文字：").append(userMessage);
         }
         return sb.toString();
+    }
+
+    private void scheduleKnowledgeIngest(String userId, String fileName, byte[] fileBytes) {
+        executor.execute(() -> {
+            try {
+                int count = memoryService.ingestDocument(fileName, fileBytes, userId);
+                if (count > 0) {
+                    log.info("知识库文档入库完成: {} userId={} chunks={}", fileName, userId, count);
+                }
+            } catch (Exception e) {
+                log.error("知识库文档入库失败: {} userId={}", fileName, userId, e.getMessage());
+            }
+        });
     }
 }

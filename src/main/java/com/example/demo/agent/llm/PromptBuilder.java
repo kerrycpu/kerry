@@ -78,6 +78,8 @@ public class PromptBuilder {
 
      * @param userId        用户 ID
 
+     * @param userMessage   用户原始消息（用于知识库/记忆检索）
+
      * @param promptContent 当前轮写入 prompt 的内容（可与用户原话不同）
 
      * @param toolResults   前几轮工具执行结果
@@ -86,7 +88,7 @@ public class PromptBuilder {
 
      */
 
-    public String buildPrompt(String userId, String promptContent, List<ToolResult> toolResults) {
+    public String buildPrompt(String userId, String userMessage, String promptContent, List<ToolResult> toolResults) {
 
         String history = memoryService.buildHistory(userId);
 
@@ -142,7 +144,13 @@ public class PromptBuilder {
         sb.append("- 用户发了一个文件 → file_read\n");
         sb.append("- 用户要求导出、下载、发文件、生成文件 → 必须调 file_write，不要用嘴答应\n\n");
 
-        String longTermContext = memoryService.buildLongTermContext(userId, promptContent);
+        // 知识库参考（企业文档/个人知识）— 用用户原话检索
+        String knowledgeContext = memoryService.buildKnowledgeContext(userId, userMessage);
+        if (knowledgeContext != null && !knowledgeContext.isBlank()) {
+            sb.append(knowledgeContext).append("\n\n");
+        }
+
+        String longTermContext = memoryService.buildLongTermContext(userId, userMessage);
         if (!longTermContext.isBlank()) {
             sb.append(longTermContext).append("\n\n");
         }

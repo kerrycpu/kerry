@@ -25,7 +25,7 @@ class PromptBuilderTest {
         when(memory.buildSummary("user")).thenReturn("");
         PromptBuilder builder = new PromptBuilder(memory, FIXED_CLOCK);
 
-        String prompt = builder.buildPrompt("user", "今天有什么新闻", List.of());
+        String prompt = builder.buildPrompt("user", "今天有什么新闻", "今天有什么新闻", List.of());
 
         assertTrue(prompt.contains("当前日期时间：2026年7月23日"));
         assertTrue(prompt.contains("搜索 query 必须基于上述当前日期"));

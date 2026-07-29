@@ -5,6 +5,8 @@ import com.example.demo.agent.llm.SummaryService;
 import com.example.demo.agent.memory.longterm.EmbeddingService;
 import com.example.demo.agent.memory.longterm.InMemoryLongTermMemoryRepository;
 import com.example.demo.agent.memory.longterm.LongTermMemoryRepository;
+import com.example.demo.agent.memory.rag.KnowledgeBaseService;
+import com.example.demo.agent.memory.rag.KnowledgeRepository;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -27,6 +29,7 @@ public class MemoryService {
     private final LongTermMemoryRepository longTermMemoryRepository;
     private final EmbeddingService embeddingService;
     private final WorkMemoryStore workMemoryStore;
+    private final KnowledgeBaseService knowledgeBaseService;
     private final int recallLimit;
     private final boolean longTermEnabled;
 
@@ -57,6 +60,7 @@ public class MemoryService {
             EmbeddingService embeddingService,
             SummaryService summaryService,
             @Autowired(required = false) WorkMemoryStore workMemoryStore,
+            @Autowired(required = false) KnowledgeBaseService knowledgeBaseService,
             @Value("${agent.memory.long-term.recall-limit:5}") int recallLimit,
             @Value("${agent.memory.rolling-threshold-rounds:20}") int rollingThresholdRounds,
             @Value("${agent.memory.long-term.enabled:false}") boolean longTermEnabled) {
@@ -66,6 +70,7 @@ public class MemoryService {
         this.longTermMemoryRepository = longTermMemoryRepository;
         this.embeddingService = embeddingService;
         this.workMemoryStore = workMemoryStore;
+        this.knowledgeBaseService = knowledgeBaseService;
         this.recallLimit = recallLimit;
         this.longTermEnabled = longTermEnabled;
     }
@@ -89,6 +94,7 @@ public class MemoryService {
         this.longTermMemoryRepository = longTermMemoryRepository;
         this.embeddingService = embeddingService;
         this.workMemoryStore = null;
+        this.knowledgeBaseService = null;
         this.recallLimit = 5;
         this.longTermEnabled = true;
     }
@@ -177,6 +183,67 @@ public class MemoryService {
             sb.append(workflowContext);
         }
         return sb.toString();
+    }
+
+    /**
+     * 构建知识库上下文：语义检索与用户问题相关的文档片段。
+     *
+     * @param userId 用户 ID
+     * @param query  当前轮用户问题
+     * @return 格式化的知识库上下文；未启用或无结果时返回空字符串
+     */
+    public String buildKnowledgeContext(String userId, String query) {
+        if (knowledgeBaseService == null) {
+            return "";
+        }
+        String knowledge = knowledgeBaseService.retrieve(userId, query);
+        if (knowledge.isBlank()) {
+            return "";
+        }
+        return "[知识库参考]\n"
+                + "以下是与用户问题相关的知识库内容，请参考这些内容回答问题：\n---\n"
+                + knowledge
+                + "\n---";
+    }
+
+    /**
+     * 文档入库：将用户上传的文件解析、向量化并存入知识库。
+     *
+     * @param fileName  文件名
+     * @param fileBytes 文件二进制
+     * @param userId    上传用户（null = 全局知识库）
+     * @return 成功入库的 chunk 数量
+     */
+    public int ingestDocument(String fileName, byte[] fileBytes, String userId) {
+        if (knowledgeBaseService == null) {
+            return 0;
+        }
+        return knowledgeBaseService.ingest(fileName, fileBytes, userId);
+    }
+
+    /**
+     * 列出知识库所有已上传文档。
+     *
+     * @return 文档摘要列表
+     */
+    public List<KnowledgeRepository.DocInfo> listKnowledgeDocs() {
+        if (knowledgeBaseService == null) {
+            return List.of();
+        }
+        return knowledgeBaseService.listDocs();
+    }
+
+    /**
+     * 删除知识库指定文档的所有分块。
+     *
+     * @param docId 文档 ID
+     * @return 是否删除成功
+     */
+    public boolean deleteKnowledgeDoc(String docId) {
+        if (knowledgeBaseService == null) {
+            return false;
+        }
+        return knowledgeBaseService.delete(docId);
     }
 
     /**

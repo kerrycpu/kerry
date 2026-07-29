@@ -104,7 +104,8 @@ class ChatHandlerTest {
                 contextMemory, mock(FileExtractionService.class), llmService,
                 taskScheduler, clock, Duration.ofSeconds(15));
         handler = new ChatHandler(llmService, memoryService, contextMemory, replyService,
-                imageFlowService, fileFlowService, mock(AgentTraceRecorder.class), 10_485_760, null);
+                imageFlowService, fileFlowService, mock(AgentTraceRecorder.class), 10_485_760, null,
+                Runnable::run);
 
     }
 

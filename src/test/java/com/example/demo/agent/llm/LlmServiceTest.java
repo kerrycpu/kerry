@@ -34,7 +34,7 @@ class LlmServiceTest {
 
     @Test
     void returnsAndStoresDirectReply() {
-        when(promptBuilder.buildPrompt(eq("user"), eq("hello"), anyList())).thenReturn("prompt");
+        when(promptBuilder.buildPrompt(eq("user"), eq("hello"), eq("hello"), anyList())).thenReturn("prompt");
         when(toolRegistry.buildOpenAiTools("user", "hello")).thenReturn(List.of());
         when(llmClient.call(eq("prompt"), isNull(), anyList())).thenReturn(LlmResponse.text("reply"));
 
@@ -49,7 +49,7 @@ class LlmServiceTest {
 
     @Test
     void returnsFailureWhenClientThrows() {
-        when(promptBuilder.buildPrompt(anyString(), anyString(), anyList())).thenReturn("prompt");
+        when(promptBuilder.buildPrompt(anyString(), anyString(), anyString(), anyList())).thenReturn("prompt");
         when(toolRegistry.buildOpenAiTools(anyString(), anyString())).thenReturn(List.of());
         when(llmClient.call(anyString(), isNull(), anyList()))
                 .thenThrow(new IllegalStateException("network error"));
