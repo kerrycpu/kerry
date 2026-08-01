@@ -432,8 +432,9 @@ public final class McDonaldsIntent {
     }
 
     private static boolean isMcdProductMention(String m) {
+        // 只保留麦当劳专属产品名，剔除"咖啡""可乐"等通用词，避免劫持其他工具的路由
         return containsAny(m, "麦辣", "巨无霸", "麦乐鸡", "薯条", "麦旋风", "板烧", "麦满分",
-                "麦咖啡", "开心乐园", "麦辣鸡腿堡", "麦麦", "可乐", "雪碧", "汉堡", "鸡翅", "咖啡");
+                "麦咖啡", "开心乐园", "麦辣鸡腿堡", "麦麦", "麦乐送", "金拱门");
     }
 
     private static boolean containsAny(String text, String... keywords) {
