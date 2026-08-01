@@ -31,12 +31,20 @@ public class QrController {
     @ResponseBody
     /** HTTP GET /qr → 此方法：从 IlinkService 取二维码内容 → 渲染 HTML 页面 */
     public String qr() {
+        if (ilinkService.isLoggedIn()) {
+            return """
+                    <html><body style="text-align:center;padding-top:50px;font-family:sans-serif">
+                    <h2>已登录</h2>
+                    <p>会话在 24 小时内有效，重启服务无需重新扫码。</p>
+                    </body></html>""";
+        }
+
         String content = ilinkService.getQrCodeContent();
         if (content == null || content.isBlank()) {
             return """
                     <html><body style="text-align:center;padding-top:50px;font-family:sans-serif">
                     <h2>尚未生成二维码</h2>
-                    <p>请先在 CLI 中执行 <code>testilink</code> 命令</p>
+                    <p>请等待服务初始化，或在 CLI 中执行 <code>testilink</code> 命令</p>
                     </body></html>""";
         }
 

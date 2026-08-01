@@ -32,6 +32,20 @@ public final class InMemoryLongTermMemoryRepository implements LongTermMemoryRep
                 .toList();
     }
 
+    @Override
+    public int deleteByUserId(String userId) {
+        int before = store.size();
+        store.removeIf(entry -> entry.userId.equals(userId));
+        return before - store.size();
+    }
+
+    @Override
+    public int deleteByUserIdAndType(String userId, String type) {
+        int before = store.size();
+        store.removeIf(entry -> entry.userId.equals(userId) && type.equals(entry.type));
+        return before - store.size();
+    }
+
     private static double cosineSimilarity(float[] a, float[] b) {
         if (a.length != b.length) {
             return -1;

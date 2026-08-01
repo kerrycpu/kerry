@@ -48,4 +48,21 @@ public interface LongTermMemoryRepository {
      * @return 事实文本列表，按相关度降序
      */
     List<String> searchSimilarByType(String userId, float[] queryEmbedding, int limit, String type);
+
+    /**
+     * 删除指定用户的全部长期记忆。
+     *
+     * @param userId 用户 ID
+     * @return 删除条数
+     */
+    int deleteByUserId(String userId);
+
+    /**
+     * 删除指定用户某类型的长期记忆。
+     *
+     * @param userId 用户 ID
+     * @param type   记忆类型（如 workflow、profile）
+     * @return 删除条数
+     */
+    int deleteByUserIdAndType(String userId, String type);
 }

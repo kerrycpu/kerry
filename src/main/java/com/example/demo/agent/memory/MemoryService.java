@@ -12,18 +12,24 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
+import lombok.extern.slf4j.Slf4j;
+
 import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 /**
  * 记忆门面：短期对话（Redis）+ 长期事实（PostgreSQL pgvector）。
  */
+@Slf4j
 @Component
 public class MemoryService {
+
+    private static final Set<String> DIDI_CAR_TYPES = Set.of("快车", "专车", "特惠快车", "豪华车", "拼车");
 
     private final ConversationStore conversations;
     private final LongTermMemoryRepository longTermMemoryRepository;
@@ -104,6 +110,32 @@ public class MemoryService {
      */
     public void append(String userId, String userMsg, String assistantMsg) {
         conversations.append(userId, userMsg, assistantMsg);
+    }
+
+    /**
+     * 追加 Skill 多轮对话到短期记忆（与 Chat 共用同一 Redis 对话链）。
+     *
+     * @param userId       用户 ID
+     * @param skillLabel   Skill 标识，如「麦当劳点餐」
+     * @param userMsg      用户消息
+     * @param assistantMsg Skill 回复摘要
+     */
+    public void appendSkillTurn(String userId, String skillLabel, String userMsg, String assistantMsg) {
+        if (userId == null || userId.isBlank()) {
+            return;
+        }
+        if (assistantMsg == null || assistantMsg.isBlank()) {
+            return;
+        }
+        String userPart = userMsg == null ? "" : userMsg.trim();
+        String taggedUser = skillLabel == null || skillLabel.isBlank()
+                ? userPart
+                : "[" + skillLabel + "] " + userPart;
+        String taggedAssistant = skillLabel == null || skillLabel.isBlank()
+                ? assistantMsg.trim()
+                : "[" + skillLabel + "] " + assistantMsg.trim();
+        conversations.append(userId, taggedUser, taggedAssistant);
+        log.debug("Skill 对话已写入短期记忆 userId={} skill={}", userId, skillLabel);
     }
 
     /**
@@ -193,7 +225,7 @@ public class MemoryService {
      * @return 格式化的知识库上下文；未启用或无结果时返回空字符串
      */
     public String buildKnowledgeContext(String userId, String query) {
-        if (knowledgeBaseService == null) {
+        if (knowledgeBaseService == null || shouldSkipKnowledgeRetrieval(query)) {
             return "";
         }
         String knowledge = knowledgeBaseService.retrieve(userId, query);
@@ -418,6 +450,57 @@ public class MemoryService {
     @Scheduled(fixedDelayString = "${agent.memory.cleanup-interval:PT10M}")
     public void cleanupExpired() {
         conversations.cleanupExpired();
+    }
+
+    /**
+     * 清空该用户的全部记忆（测试/重置用）：短期对话、工作记忆、长期记忆、知识库。
+     *
+     * @param userId 用户 ID
+     * @return 各层删除数量摘要
+     */
+    public ClearMemoryResult clearUserMemory(String userId) {
+        conversations.clear(userId);
+        int workMemory = 0;
+        if (workMemoryStore != null) {
+            workMemoryStore.delete(userId);
+            workMemory = 1;
+        }
+        int longTerm = longTermEnabled ? longTermMemoryRepository.deleteByUserId(userId) : 0;
+        int knowledge = 0;
+        if (knowledgeBaseService != null) {
+            knowledge = knowledgeBaseService.deleteByUserId(userId);
+        }
+        log.info("用户记忆已清空 userId={} longTerm={} knowledge={} workMemory={}",
+                userId, longTerm, knowledge, workMemory);
+        return new ClearMemoryResult(longTerm, knowledge, workMemory > 0);
+    }
+
+    /**
+     * 记忆清空结果摘要。
+     *
+     * @param longTermDeleted  长期记忆删除条数
+     * @param knowledgeDeleted 知识库分块删除条数
+     * @param workMemoryCleared 是否清除了工作记忆
+     */
+    public record ClearMemoryResult(int longTermDeleted, int knowledgeDeleted, boolean workMemoryCleared) {}
+
+    /**
+     * 滴滴/订单统计类短句不注入 RAG，避免历史测试数据污染。
+     */
+    private static boolean shouldSkipKnowledgeRetrieval(String query) {
+        if (query == null || query.isBlank()) {
+            return false;
+        }
+        String q = query.trim();
+        if (DIDI_CAR_TYPES.contains(q)) {
+            return true;
+        }
+        if (q.contains("滴滴") || q.contains("打车") || q.contains("叫车") || q.contains("didi")) {
+            return true;
+        }
+        return q.contains("订单")
+                && (q.contains("多少") || q.contains("几个") || q.contains("已完成")
+                || q.contains("未完成") || q.contains("进行中"));
     }
 }
 

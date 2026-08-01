@@ -25,6 +25,8 @@
 
 **核心原则：LLM 不决定用哪个记忆，系统代码按固定规则组装。LLM 只看完整 prompt，只管回复。**
 
+> **补充**：多步骤出行规划走 `agent/skill/`（TravelSkill），执行状态在 `SkillContext` / `pendingConfirmations` 中，与下文「工作记忆」设计独立；Skill 步骤结果不写入 Redis 工作记忆。
+
 ---
 
 ## 二、三种记忆

@@ -1,5 +1,6 @@
 package com.example.demo.agent.tool.impl;
 
+import com.example.demo.agent.skill.SkillInvokeService;
 import com.example.demo.agent.tool.Tool;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
@@ -51,6 +52,6 @@ public class ToolListTool implements Tool {
             sb.append("- ").append(tool.name()).append(": ")
                     .append(tool.description()).append("\n");
         }
-        return sb.toString().trim();
+        return sb.toString().trim() + "\n\n" + SkillInvokeService.catalogText();
     }
 }

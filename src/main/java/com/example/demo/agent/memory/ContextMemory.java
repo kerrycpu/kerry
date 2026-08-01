@@ -42,6 +42,10 @@ public class ContextMemory {
     private final OutboundFileStore outboundFiles;
     private final ReplyClientStore replyClients;
     private final DeferredReplyStore deferredReplies;
+    private final PendingDidiRideStore pendingDidiRides;
+    private final PendingDidiLocationStore pendingDidiLocations;
+    private final DidiOrderStore didiOrders;
+    private final McDonaldsOrderStore mcdOrders;
     private final Set<String> outboundInFlight = ConcurrentHashMap.newKeySet();
 
     /**
@@ -64,6 +68,10 @@ public class ContextMemory {
         this.outboundFiles = new OutboundFileStore(clock, memoryTtl);
         this.replyClients = new ReplyClientStore();
         this.deferredReplies = new DeferredReplyStore();
+        this.pendingDidiRides = new PendingDidiRideStore(clock, memoryTtl);
+        this.pendingDidiLocations = new PendingDidiLocationStore(clock, memoryTtl);
+        this.didiOrders = new DidiOrderStore(clock, memoryTtl);
+        this.mcdOrders = new McDonaldsOrderStore(clock, memoryTtl);
     }
 
     /**
@@ -157,6 +165,154 @@ public class ContextMemory {
      */
     public void clearPendingVoice(String userId) {
         pendingVoice.clearPendingVoice(userId);
+    }
+
+    /**
+     * 保存最近一次滴滴估价上下文。
+     *
+     * @param userId 用户 ID
+     * @param ride   起终点与坐标
+     */
+    public void savePendingDidiRide(String userId, PendingDidiRide ride) {
+        pendingDidiRides.save(userId, ride);
+    }
+
+    /**
+     * 读取最近一次滴滴估价上下文。
+     *
+     * @param userId 用户 ID
+     * @return 上下文；不存在或已过期时 empty
+     */
+    public Optional<PendingDidiRide> getPendingDidiRide(String userId) {
+        return pendingDidiRides.get(userId);
+    }
+
+    /**
+     * 清除滴滴估价暂存（记忆重置或下单完成后可选调用）。
+     *
+     * @param userId 用户 ID
+     */
+    public void clearPendingDidiRide(String userId) {
+        pendingDidiRides.clear(userId);
+    }
+
+    /**
+     * 保存待用户确认的上下车 POI。
+     *
+     * @param userId   用户 ID
+     * @param location POI 与坐标
+     */
+    public void savePendingDidiLocation(String userId, PendingDidiLocation location) {
+        pendingDidiLocations.save(userId, location);
+    }
+
+    /**
+     * 读取待确认的上下车 POI。
+     *
+     * @param userId 用户 ID
+     * @return 暂存；不存在或过期时 empty
+     */
+    public Optional<PendingDidiLocation> getPendingDidiLocation(String userId) {
+        return pendingDidiLocations.get(userId);
+    }
+
+    /**
+     * 清除待确认上下车 POI。
+     *
+     * @param userId 用户 ID
+     */
+    public void clearPendingDidiLocation(String userId) {
+        pendingDidiLocations.clear(userId);
+    }
+
+    /**
+     * 记录本 session 新创建的滴滴订单。
+     *
+     * @param userId 用户 ID
+     * @param record 订单信息
+     */
+    public void saveDidiOrder(String userId, DidiOrderRecord record) {
+        didiOrders.add(userId, record);
+    }
+
+    /**
+     * 更新 session 内订单状态。
+     *
+     * @param userId  用户 ID
+     * @param orderId 订单号
+     * @param status  状态
+     */
+    public void updateDidiOrderStatus(String userId, String orderId, String status) {
+        didiOrders.updateStatus(userId, orderId, status);
+    }
+
+    /**
+     * 列出本 session 滴滴订单。
+     *
+     * @param userId 用户 ID
+     * @return 订单列表
+     */
+    public List<DidiOrderRecord> listDidiOrders(String userId) {
+        return didiOrders.list(userId);
+    }
+
+    /**
+     * 清除 session 内全部滴滴订单记录。
+     *
+     * @param userId 用户 ID
+     */
+    public void clearDidiOrders(String userId) {
+        didiOrders.clear(userId);
+    }
+
+    /**
+     * 记录本 session 新创建的麦当劳订单。
+     *
+     * @param userId 用户 ID
+     * @param record 订单信息
+     */
+    public void saveMcDonaldsOrder(String userId, McDonaldsOrderRecord record) {
+        mcdOrders.add(userId, record);
+    }
+
+    /**
+     * 更新 session 内麦当劳订单状态。
+     *
+     * @param userId  用户 ID
+     * @param orderId 订单号
+     * @param status  状态
+     */
+    public void updateMcDonaldsOrderStatus(String userId, String orderId, String status) {
+        mcdOrders.updateStatus(userId, orderId, status);
+    }
+
+    /**
+     * 列出本 session 麦当劳订单。
+     *
+     * @param userId 用户 ID
+     * @return 订单列表
+     */
+    public List<McDonaldsOrderRecord> listMcDonaldsOrders(String userId) {
+        return mcdOrders.list(userId);
+    }
+
+    /**
+     * 最近一条麦当劳订单。
+     *
+     * @param userId 用户 ID
+     * @return 最近订单
+     */
+    public java.util.Optional<McDonaldsOrderRecord> latestMcDonaldsOrder(String userId) {
+        return mcdOrders.latest(userId);
+    }
+
+    /**
+     * 清除 session 内全部麦当劳订单记录。
+     *
+     * @param userId 用户 ID
+     */
+    public void clearMcDonaldsOrders(String userId) {
+        mcdOrders.clear(userId);
     }
 
     // ==================== 文件暂存 ====================
@@ -311,5 +467,7 @@ public class ContextMemory {
         voiceReplyOptions.cleanupExpired();
         outboundImages.cleanupExpired();
         outboundFiles.cleanupExpired();
+        pendingDidiRides.cleanupExpired();
+        pendingDidiLocations.cleanupExpired();
     }
 }

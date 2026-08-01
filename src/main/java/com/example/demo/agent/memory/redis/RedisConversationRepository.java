@@ -136,6 +136,12 @@ public class RedisConversationRepository implements ConversationRepository {
     }
 
     @Override
+    public void clear(String userId) {
+        redis.delete(key(userId));
+        redis.delete(summaryKey(userId));
+    }
+
+    @Override
     public String popOldestMessage(String userId) {
         return redis.opsForList().leftPop(key(userId));
     }

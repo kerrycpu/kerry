@@ -107,3 +107,50 @@ iLink 不支持 bot 主动发语音条，MP3 文件卡片是绕道方案。
 | Agent Trace | H2 | `TraceStore` | `AgentTraceRecorder` | 运维查询 |
 
 **voice repeat**：`VoiceTool` 通过 `MemoryService.getLastAssistantReply()` 读上一轮 assistant 回复。
+
+---
+
+## 12. Skill 工作流（出行规划）怎么做的？
+
+**触发**：`AgentDispatcher` 在 ChatHandler 之前调用 `SkillExecutor.tryHandle()`，语义匹配到 `TravelSkill` 则接管。
+
+**链路**：
+
+```
+用户 "帮我规划去黔东南"
+    ↓
+SkillExecutor Phase A: LLM 提取槽位 → 确认
+    ↓
+Phase B 分步执行:
+  TrainStationResolver: 黔东南 → train_to=凯里南
+  train_ticket(杭州, 凯里南, date)
+  web_search / amap(景点/酒店/美食/路线)
+  WeatherCityResolver: destination → weather_city
+  weather(weather_city)
+    ↓
+每步后 LLM 中控: CONTINUE / SKIP / FILL / ASK
+    ↓
+Phase C: summaryPrompt + 步骤结果 → LLM 汇总 → 回复
+```
+
+**与 Function Calling 区别**：步骤顺序固定、槽位可确认、OPTIONAL 失败不中断；简单单工具问题仍走 ChatHandler。
+
+**关键类**：`SkillExecutor`、`TravelSkill`、`TrainStationResolver`、`WeatherCityResolver`。
+
+---
+
+## 13. 火车票怎么查的？为什么不用 MCP？
+
+**当前实现**：`TrainTicketTool` → `Train12306DirectService` → 直连 12306 官方 HTTP（`queryG` 等）。
+
+```
+StationRegistry  加载 station_name.js，站名 → telecode
+Train12306ApiClient  init cookie + 查询余票
+TrainTicketParser  解析 pipe 分隔行
+```
+
+**弃用 MCP 原因**：原 12306 MCP 调用的 `/otn/leftTicket/query` 返回 404，`queryG` 可用。
+
+**Skill 层站名映射**：用户说「黔东南」时，`TrainStationResolver` 在查票前映射为「凯里南」，避免 `未找到对应车站` 并减少反问用户。
+
+配置：`train.enabled`、`train.http.connect-timeout`、`train.http.read-timeout`、`train.station-js-url`。

@@ -137,6 +137,23 @@ public class KnowledgeRepository {
     }
 
     /**
+     * 删除指定用户的全部知识库分块。
+     *
+     * @param userId 用户 ID
+     * @return 删除条数
+     */
+    public int deleteByUserId(String userId) {
+        try {
+            int deleted = jdbc.update("DELETE FROM knowledge_chunks WHERE user_id = ?", userId);
+            log.info("知识库删除用户 {} 共 {} 条分块", userId, deleted);
+            return deleted;
+        } catch (Exception e) {
+            log.error("知识库删除用户失败 userId={}: {}", userId, e.getMessage());
+            return 0;
+        }
+    }
+
+    /**
      * 列出所有已上传文档（去重，含 ID）。
      *
      * @return 文档摘要列表

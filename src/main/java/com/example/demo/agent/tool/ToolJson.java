@@ -19,7 +19,7 @@ public final class ToolJson {
      * @return 字段值或 fallback
      */
     public static String field(String input, String fieldName) {
-        return field(input, fieldName, input != null ? input.trim() : "");
+        return field(input, fieldName, "");
     }
 
     /**

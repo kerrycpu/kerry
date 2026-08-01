@@ -144,6 +144,7 @@ public class ChatHandler implements MessageHandler {
         traceRecorder.mark("image");
         ctx.reply("图片已收到，正在分析，请稍候");
         try {
+            imageFlowService.cacheLastImageBytes(ctx.getFromUserId(), ctx.getImageBytes());
             String visualDesc = imageFlowService.analyzeImage(ctx.getImageBytes());
             log.info("├─ [视觉模型] 完成 | {}字", visualDesc.length());
             traceRecorder.text("vision", visualDesc);

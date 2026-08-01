@@ -92,6 +92,27 @@ public class PgvectorLongTermMemoryRepository implements LongTermMemoryRepositor
         }
     }
 
+    @Override
+    public int deleteByUserId(String userId) {
+        try {
+            return jdbc.update("DELETE FROM long_term_memories WHERE user_id = ?", userId);
+        } catch (Exception e) {
+            log.error("长期记忆删除失败 userId={}: {}", userId, e.getMessage());
+            return 0;
+        }
+    }
+
+    @Override
+    public int deleteByUserIdAndType(String userId, String type) {
+        try {
+            return jdbc.update(
+                    "DELETE FROM long_term_memories WHERE user_id = ? AND type = ?", userId, type);
+        } catch (Exception e) {
+            log.error("长期记忆删除失败 userId={} type={}: {}", userId, type, e.getMessage());
+            return 0;
+        }
+    }
+
     private static String toVectorLiteral(float[] embedding) {
         StringBuilder sb = new StringBuilder("[");
         for (int i = 0; i < embedding.length; i++) {

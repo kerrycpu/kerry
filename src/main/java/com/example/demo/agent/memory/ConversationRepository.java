@@ -54,6 +54,13 @@ public interface ConversationRepository {
     int countMessages(String userId);
 
     /**
+     * 清空该用户的对话历史与滚动摘要。
+     *
+     * @param userId 用户 ID
+     */
+    void clear(String userId);
+
+    /**
      * 弹出并删除最早一条消息。
      *
      * @param userId 用户 ID

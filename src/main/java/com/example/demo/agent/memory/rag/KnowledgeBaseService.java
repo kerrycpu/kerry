@@ -125,6 +125,16 @@ public class KnowledgeBaseService {
     }
 
     /**
+     * 删除指定用户的全部知识库分块。
+     *
+     * @param userId 用户 ID
+     * @return 删除条数
+     */
+    public int deleteByUserId(String userId) {
+        return knowledgeRepository.deleteByUserId(userId);
+    }
+
+    /**
      * 列出所有已上传文档。
      *
      * @return 文档摘要列表

@@ -122,6 +122,14 @@ final class ConversationStore {
         return "";
     }
 
+    synchronized void clear(String userId) {
+        if (repositoryBacked) {
+            repository.clear(userId);
+            return;
+        }
+        store.remove(userId);
+    }
+
     synchronized void cleanupExpired() {
         if (!repositoryBacked) {
             removeExpired(clock.millis());

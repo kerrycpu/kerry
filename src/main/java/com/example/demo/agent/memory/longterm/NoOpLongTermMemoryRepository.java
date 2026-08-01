@@ -25,4 +25,14 @@ public class NoOpLongTermMemoryRepository implements LongTermMemoryRepository {
     public List<String> searchSimilarByType(String userId, float[] queryEmbedding, int limit, String type) {
         return List.of();
     }
+
+    @Override
+    public int deleteByUserId(String userId) {
+        return 0;
+    }
+
+    @Override
+    public int deleteByUserIdAndType(String userId, String type) {
+        return 0;
+    }
 }
