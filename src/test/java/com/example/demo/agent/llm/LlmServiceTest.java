@@ -59,4 +59,35 @@ class LlmServiceTest {
         assertFalse(result.success());
         verifyNoInteractions(memoryService);
     }
+
+    @Test
+    void firstAllDuplicateRoundContinuesThenAllowsWriteTool() {
+        when(promptBuilder.buildPrompt(anyString(), anyString(), anyString(), anyList())).thenReturn("prompt");
+        when(toolRegistry.buildOpenAiTools(anyString(), anyString())).thenReturn(List.of());
+        when(toolRegistry.has("news")).thenReturn(true);
+        when(toolRegistry.has("feishu_docs")).thenReturn(true);
+        when(toolRegistry.supports(eq("news"), anyString(), anyString())).thenReturn(true);
+        when(toolRegistry.supports(eq("feishu_docs"), anyString(), anyString())).thenReturn(true);
+        when(toolRegistry.execute(eq("news"), anyString(), anyString())).thenReturn("热搜列表");
+        when(toolRegistry.execute(eq("feishu_docs"), anyString(), anyString())).thenReturn("写入成功");
+
+        when(llmClient.call(eq("prompt"), isNull(), anyList())).thenReturn(
+                LlmResponse.toolCalls(List.of(
+                        new LlmResponse.ToolCall("1", "news", "{\"count\":10}"))),
+                LlmResponse.toolCalls(List.of(
+                        new LlmResponse.ToolCall("2", "news", "{\"count\":10}"))),
+                LlmResponse.toolCalls(List.of(
+                        new LlmResponse.ToolCall("3", "feishu_docs",
+                                "{\"action\":\"append_content\",\"doc_id\":\"d1\",\"content\":\"x\"}"))),
+                LlmResponse.text("已写入文档"));
+
+        LlmService.ChatResult result = service.chat("user", "写入热搜到文档");
+
+        assertTrue(result.success());
+        assertEquals("已写入文档", result.content());
+        verify(toolRegistry, times(1)).execute(eq("news"), anyString(), anyString());
+        verify(toolRegistry, times(1)).execute(eq("feishu_docs"), anyString(), anyString());
+        // 首轮全重复不走无 tools 的 finalPrompt 收尾
+        verify(llmClient, never()).call(argThat(p -> p != null && p.contains("请根据以上信息用自然语言回复用户")));
+    }
 }

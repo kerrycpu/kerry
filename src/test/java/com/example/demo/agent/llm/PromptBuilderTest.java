@@ -1,5 +1,6 @@
 package com.example.demo.agent.llm;
 
+import com.example.demo.agent.memory.ContextMemory;
 import com.example.demo.agent.memory.MemoryService;
 import org.junit.jupiter.api.Test;
 
@@ -21,9 +22,13 @@ class PromptBuilderTest {
         MemoryService memory = mock(MemoryService.class);
         when(memory.buildHistory("user")).thenReturn("");
         when(memory.buildLongTermContext("user", "今天有什么新闻")).thenReturn("");
+        when(memory.buildKnowledgeContext("user", "今天有什么新闻")).thenReturn("");
         when(memory.buildLastTaskContext("user")).thenReturn("");
         when(memory.buildSummary("user")).thenReturn("");
-        PromptBuilder builder = new PromptBuilder(memory, FIXED_CLOCK);
+        ContextMemory contextMemory = mock(ContextMemory.class);
+        when(contextMemory.getPendingDidiRide("user")).thenReturn(java.util.Optional.empty());
+        when(contextMemory.listDidiOrders("user")).thenReturn(java.util.List.of());
+        PromptBuilder builder = new PromptBuilder(memory, contextMemory, FIXED_CLOCK);
 
         String prompt = builder.buildPrompt("user", "今天有什么新闻", "今天有什么新闻", List.of());
 

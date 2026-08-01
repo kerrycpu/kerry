@@ -13,6 +13,10 @@ import java.util.Map;
 
 /**
  * LLM 编排层——标准 OpenAI Function Calling 循环。
+ *
+ * <p>对相同工具+相同参数的成功调用会去重；若某轮全部为重复，
+ * 首轮注入提示后继续循环（避免打断「查数据→写飞书」等多步任务），
+ * 连续两轮全重复才强制收尾生成回复。</p>
  */
 @Slf4j
 @Service
@@ -48,14 +52,19 @@ public class LlmService {
         try {
             List<PromptBuilder.ToolResult> toolResults = new ArrayList<>();
 
+            boolean forceBreak = false;
+            int consecutiveAllDuplicateRounds = 0;
+
             for (int round = 0; round < MAX_LOOPS; round++) {
                 long roundStarted = System.nanoTime();
                 log.info("第 {} 轮", round + 1);
                 traceRecorder.mark("llm");
 
                 String prompt = promptBuilder.buildPrompt(userId, userMessage, promptContent, toolResults);
-                List<Map<String, Object>> tools = filterToolsAfterKaiqiu(
-                        toolRegistry.buildOpenAiTools(userId, userMessage), toolResults);
+                List<Map<String, Object>> tools = filterToolsAfterDrawio(
+                        filterToolsAfterKaiqiu(
+                                toolRegistry.buildOpenAiTools(userId, userMessage), toolResults),
+                        toolResults);
 
                 LlmResponse response;
                 try {
@@ -66,13 +75,15 @@ public class LlmService {
                 }
 
                 if (response.hasToolCalls()) {
+                    boolean anyExecuted = false;
                     for (LlmClient.LlmResponse.ToolCall tc : response.toolCalls()) {
                         String toolName = tc.name();
                         String args = tc.arguments();
 
                         if (!toolRegistry.has(toolName)
                                 || !toolRegistry.supports(toolName, userId, userMessage)
-                                || isBlockedAfterKaiqiu(toolName, toolResults)) {
+                                || isBlockedAfterKaiqiu(toolName, toolResults)
+                                || isBlockedAfterDrawio(toolName, toolResults)) {
                             log.warn("拒绝不匹配的工具调用: tool={}", toolName);
                             traceRecorder.text("tool", toolName + " ✗");
                             toolResults.add(new PromptBuilder.ToolResult(toolName, args,
@@ -91,7 +102,32 @@ public class LlmService {
                         traceRecorder.tool(toolName, args, result);
                         toolResults.add(new PromptBuilder.ToolResult(toolName, args, result));
                         log.info("工具 {} 完成", toolName);
+                        anyExecuted = true;
                     }
+                    if (!anyExecuted) {
+                        if (allDuplicateToolCalls(response, toolResults)) {
+                            consecutiveAllDuplicateRounds++;
+                            // 首轮全重复：继续循环，给模型改用其他工具完成任务的机会
+                            // （例如已 news+read_doc，却重复 news，应改调 feishu_docs append_content）
+                            if (consecutiveAllDuplicateRounds < 2) {
+                                log.info("本轮均为重复工具调用，注入提示后继续循环 ({}/2)",
+                                        consecutiveAllDuplicateRounds);
+                                continue;
+                            }
+                            log.info("连续均为重复工具调用，直接生成回复");
+                            String finalPrompt = buildFinalPrompt(userMessage, toolResults);
+                            LlmResponse finalResp = llmClient.call(finalPrompt);
+                            traceRecorder.text("llm_reply", finalResp.content());
+                            memoryService.append(userId, userMessage, finalResp.content());
+                            persistWorkMemory(userId, userMessage, toolResults);
+                            traceRecorder.setFinalReply(finalResp.content());
+                            return ChatResult.success(finalResp.content());
+                        }
+                        log.warn("本轮所有工具调用被拦截，强制结束循环");
+                        forceBreak = true;
+                        break;
+                    }
+                    consecutiveAllDuplicateRounds = 0;
                     log.info("本轮 {} 个工具执行完成，继续循环", response.toolCalls().size());
                 } else {
                     log.info("LLM 直接回复");
@@ -103,8 +139,13 @@ public class LlmService {
                 }
             }
 
-            log.warn("达到最大轮次");
-            traceRecorder.mark("llm_max");
+            if (forceBreak) {
+                log.warn("工具重复调用被强制退出");
+                traceRecorder.mark("llm_force_break");
+            } else {
+                log.warn("达到最大轮次");
+                traceRecorder.mark("llm_max");
+            }
             String finalPrompt = buildFinalPrompt(userMessage, toolResults);
             LlmResponse finalResp = llmClient.call(finalPrompt);
             traceRecorder.text("llm_reply", finalResp.content());
@@ -128,6 +169,33 @@ public class LlmService {
         if (toolResults.size() >= 5) {
             memoryService.saveWorkflow(userId, memoryService.buildWorkflowFact(userMessage, toolResults));
         }
+    }
+
+    private List<Map<String, Object>> filterToolsAfterDrawio(
+            List<Map<String, Object>> tools, List<PromptBuilder.ToolResult> toolResults) {
+        if (!hasDrawioCreateAttempt(toolResults)) {
+            return tools;
+        }
+        return tools.stream()
+                .filter(tool -> !"drawio".equals(extractToolName(tool)))
+                .toList();
+    }
+
+    private static boolean isBlockedAfterDrawio(String toolName, List<PromptBuilder.ToolResult> toolResults) {
+        return "drawio".equals(toolName) && hasDrawioCreateAttempt(toolResults);
+    }
+
+    /** 同一轮对话内 drawio create 只允许执行一次（避免 LLM 因描述微变反复重试）。 */
+    private static boolean hasDrawioCreateAttempt(List<PromptBuilder.ToolResult> toolResults) {
+        return toolResults.stream().anyMatch(tr ->
+                "drawio".equals(tr.tool())
+                        && isDrawioCreate(tr.input())
+                        && tr.result() != null
+                        && !tr.result().startsWith("调用被拒绝"));
+    }
+
+    private static boolean isDrawioCreate(String args) {
+        return args != null && args.replaceAll("\\s+", "").contains("\"action\":\"create\"");
     }
 
     private List<Map<String, Object>> filterToolsAfterKaiqiu(
@@ -177,9 +245,37 @@ public class LlmService {
 
     private static boolean isDuplicateToolCall(
             List<PromptBuilder.ToolResult> toolResults, String toolName, String args) {
+        if ("drawio".equals(toolName) && isDrawioCreate(args)) {
+            return hasDrawioCreateAttempt(toolResults);
+        }
         String normalized = normalizeToolArgs(args);
         return toolResults.stream().anyMatch(tr ->
-                toolName.equals(tr.tool()) && normalized.equals(normalizeToolArgs(tr.input())));
+                toolName.equals(tr.tool())
+                        && normalized.equals(normalizeToolArgs(tr.input()))
+                        && isSuccessfulToolResult(tr.result()));
+    }
+
+    private static boolean allDuplicateToolCalls(
+            LlmResponse response, List<PromptBuilder.ToolResult> toolResults) {
+        if (!response.hasToolCalls()) {
+            return false;
+        }
+        return response.toolCalls().stream()
+                .allMatch(tc -> isDuplicateToolCall(toolResults, tc.name(), tc.arguments()));
+    }
+
+    /** 仅当上一轮同参调用已成功时才视为重复，失败或提示类结果允许重试。 */
+    private static boolean isSuccessfulToolResult(String result) {
+        if (result == null || result.isBlank()) {
+            return false;
+        }
+        if (result.startsWith("错误")) {
+            return false;
+        }
+        if (result.contains("请勿重复调用") || result.contains("调用被拒绝")) {
+            return false;
+        }
+        return true;
     }
 
     private static void appendDuplicateHint(
@@ -199,7 +295,10 @@ public class LlmService {
                 .findFirst()
                 .orElse("");
         toolResults.add(new PromptBuilder.ToolResult(toolName, args,
-                previous + "\n【请勿重复调用，请根据上述结果直接回复】"));
+                previous + "\n【请勿重复调用该工具与相同参数。"
+                        + "若用户任务尚未完成，请改用其他工具或参数继续；"
+                        + "例如写入/追加飞书文档请调用 feishu_docs action=append_content（需 doc_id 与 content）。"
+                        + "仅当任务已完成时再直接回复用户。】"));
     }
 
     private static String normalizeToolArgs(String args) {

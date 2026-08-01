@@ -1,5 +1,5 @@
 ---
-description: 后续开发必须遵循 docs/ 下的架构规范
+description: 
 alwaysApply: true
 ---
 
@@ -11,7 +11,9 @@ alwaysApply: true
 
 1. **`docs/架构规范.md`** — 分层、包结构、命名、新增功能指南、禁止事项（**主规范**）
 2. **`docs/ARCHITECTURE.md`** — 架构全貌、消息流程、Tool 清单
-3. **`docs/INTERVIEW_QA.md`** — 关键链路说明（语音/TTS/Function Calling）
+3. **`docs/design/skill-workflow-design.md`** — Skill 工作流框架（Travel 等）
+4. **`docs/design/travel-skill-design.md`** — TravelSkill、站名/天气映射、12306 直连
+5. **`docs/INTERVIEW_QA.md`** — 关键链路说明（语音/TTS/Function Calling/Skill）
 
 开发前先读相关章节，改完代码后确认与规范一致。
 
@@ -21,13 +23,15 @@ alwaysApply: true
 - **Handler**：实现 `MessageHandler`，用 `@Order` 控制责任链顺序；精准命令排前，ChatHandler 兜底
 - **Tool**：实现 `Tool` 接口，放 `agent/tool/impl/`，Spring 自动注册；业务逻辑在 `service/`
 - **第三方 API**：只在 `service/` 调用，Handler/Tool 做薄适配
+- **Skill**：多步骤工作流放 `agent/skill/impl/`，编排逻辑在 `SkillExecutor`；LLM 映射器（站名/城市）放 `agent/skill/`
 - **Memory**：`MemoryService` 负责对话记忆（短期 Redis + 长期 PG）；`ContextMemory` 负责媒体/暂存；`TraceStore` 负责 H2 链路追踪
 - **回复**：即时反馈用 `ctx.reply()`，LLM 最终回复用 `ReplyService`
 
 ## 新增功能时
 
 - 新命令 → `agent/handler/impl/`，不调 LLM
-- 新 LLM 能力 → `agent/tool/impl/` + 对应 `service/`
+- 新 LLM 单工具能力 → `agent/tool/impl/` + 对应 `service/`
+- 新多步骤工作流 → `agent/skill/impl/` + 可选 `service/`
 - 可复用流程组件 → `agent/handler/support/`（如 `ImageFlowService`）
 
 规范与代码冲突时，以 **`docs/架构规范.md`** 为准，并同步更新文档。

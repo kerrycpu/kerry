@@ -40,3 +40,7 @@ application-local.properties
 data/
 demo-run*.log
 *.log
+
+### Claude Code ###
+.claude/context/
+__pycache__/

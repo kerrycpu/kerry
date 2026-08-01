@@ -15,9 +15,8 @@
                ▼
 ┌──────────────────────────────────┐
 │        Agent 调度层               │
-│  agent/AgentDispatcher           │ ← 责任链遍历 Handler
-│  agent/AgentContext              │ ← 消息上下文（内容+回复能力）
-│  agent/extraction/MessageExtractor│ ← 提取文字/图片/语音
+│  agent/AgentDispatcher           │ ← 统一 LLM 路由 + Skill + Handler 责任链
+│  agent/routing/AgentMessageRouter│ ← 文字消息 LLM 判 chat/didi/travel
 └──────────────┬───────────────────┘
                ▼
 ┌──────────────────────────────────┐
@@ -41,7 +40,7 @@
 │  tool/Tool   │ │  memory/       │
 │  tool/ToolRegistry│ MemoryService │ ← 短期+长期记忆门面
 │  tool/impl/  │ │  ContextMemory │ ← 媒体/暂存门面
-│   14 个 Tool │ │  TraceStore(H2)│ ← Agent 链路追踪
+│   17 个 Tool │ │  TraceStore(H2)│ ← Agent 链路追踪
 │  tool/support/ Outbound*
 └──────┬───────┘
        ▼
@@ -96,6 +95,13 @@ com.example.demo
 │   │       ├── SpeechRecognitionTool.java  有状态：需暂存语音
 │   │       ├── ToolListTool.java
 │   │       └── VoiceTool.java           统一音色/TTS（action=list|set|reply|repeat）
+│   ├── skill/
+│   │   ├── Skill.java / SkillStep.java / SkillContext.java
+│   │   ├── SkillRegistry.java / SkillExecutor.java
+│   │   ├── WeatherCityResolver.java   景区→行政城市（查天气）
+│   │   ├── TrainStationResolver.java  地区/景区→12306 站名
+│   │   ├── didi/                      滴滴 Skill（DidiSkillExecutor 等）
+│   │   └── impl/TravelSkill.java      出行规划 Skill
 │   └── memory/
 │       ├── MemoryService.java           记忆门面（短期 Redis + 长期 PG）
 │       ├── ContextMemory.java           媒体/暂存门面
@@ -194,6 +200,55 @@ PromptBuilder.buildPrompt()
     → memoryService.buildHistory(userId)                  // Redis 短期历史
 ```
 
+### 3.6 统一 LLM 路由（文字消息）
+
+```
+AgentDispatcher
+    ↓
+AgentMessageRouter.route()  ← LLM 读取用户消息 + 当前 Skill 上下文
+    ├─ chat (+ clear_travel/didi pending) → ChatHandler
+    ├─ didi → DidiSkillExecutor.handleRouted
+    ├─ continue_didi → DidiSkillExecutor.handleActiveSession
+    ├─ travel → SkillExecutor.startTravel
+    └─ continue_travel → SkillExecutor.continuePending
+```
+
+**换话题清场**：用户说「今天天气」而旅游 Skill 仍在问出发地时，路由为 `chat` 且 `clear_travel_pending=true`，避免 pending 劫持。
+
+### 3.7 滴滴 Skill 工作流
+
+```
+AgentDispatcher → DidiSkillExecutor.tryHandle()（优先于 SkillExecutor / ChatHandler）
+    ↓
+进行中会话 → 状态机（WAITING_CAR_TYPE / WAITING_CANCEL_CONFIRM）
+新消息     → DidiIntentClassifier（LLM 路由，无关则交回 ChatHandler）
+    ├─ ESTIMATE: 槽位 → didi_ticket estimate
+    ├─ WAITING_CAR_TYPE: 用户选车型 → didi_ticket create（复用 PendingDidiRide traceId）
+    ├─ LIST_ORDERS / QUERY: didi_ticket list_orders / query
+    └─ CANCEL: 二次确认 → didi_ticket cancel
+    ↓
+client.sendText() 直接回复（不经 ChatHandler LLM）
+```
+
+**ChatHandler 隔离**：`DidiTool.supports()` 恒为 `false`，PromptBuilder 不含 didi_ticket 规则。
+
+### 3.8 Skill 工作流（出行规划等）
+
+```
+AgentDispatcher → SkillExecutor.tryHandle()（Didi 未命中时；优先于 ChatHandler）
+    ↓
+SkillRegistry.match(userMessage) → TravelSkill 等
+    ↓
+Phase A: LLM 槽位提取 → 缺失项一次性反问 → 用户确认
+Phase B: 分步执行（每步后 LLM 中控：CONTINUE / SKIP / FILL / ASK）
+    ├─ 查车票前 TrainStationResolver：黔东南→凯里南
+    ├─ 查天气前 WeatherCityResolver：庐山→九江
+    └─ 失败可选步骤自动重试（车票/天气）
+Phase C: LLM 汇总 → ReplyService 回复
+```
+
+**与 Function Calling 的区别**：Skill 步骤顺序固定、槽位可确认、失败分级；复杂出行任务走 Skill，简单单工具问题仍走 ChatHandler。
+
 ---
 
 ## 四、Tool 接口与清单
@@ -216,13 +271,14 @@ public interface Tool {
 |------|------|:--:|
 | `weather` | 天气查询 | 否 |
 | `web_search` | 联网搜索 | 否 |
-| `train_ticket` | 火车票余票（12306 MCP） | 否 |
+| `train_ticket` | 火车票余票（12306 直连 HTTP） | 否 |
 | `amap` | 高德地图（搜地点/地理编码/驾车路线） | 否 |
 | `express_track` | 快递物流（天聚数行 TianAPI） | 否 |
 | `horoscope` | 星座运势（极速数据 API） | 否 |
 | `kaiqiu` | 开球网乒乓球积分赛 | 否 |
 | `image_gen` | AI 生图（异步，万相 API） | 否 |
 | `image_search` | 图片搜索（异步，Serper Images + 下载） | 否 |
+| `liepin` | 猎聘 CLI 职位/简历（liepin-cli） | 否 |
 | `speech_recognition` | 语音转文字 | 是（有暂存语音时） |
 | `tool_list` | 列出工具 | 否 |
 | `voice` | 音色/TTS（action=list/set/reply/repeat） | 否 |
@@ -268,6 +324,10 @@ Semaphore(500) 限流；CompletableFuture 链保证同用户串行
 | `agent.reply.voice.max-chars` | 500 | 语音回复最大字数 |
 | `llm.text.model` | deepseek-chat | 文本模型 |
 | `llm.vision.model` | qwen3.7-plus | 视觉模型 |
+| `train.enabled` | true | 火车票查询开关 |
+| `train.http.connect-timeout` | 3s | 12306 HTTP 连接超时 |
+| `train.http.read-timeout` | 10s | 12306 HTTP 读取超时 |
+| `train.station-js-url` | kyfw.12306.cn/.../station_name.js | 车站名对照表 |
 
 ## 八、记忆存储分工
 
@@ -277,3 +337,17 @@ Semaphore(500) 限流；CompletableFuture 链保证同用户串行
 | 长期事实 | PostgreSQL + pgvector | `MemoryService` | 用户「记住」后异步提取入库；Prompt 语义 recall |
 | 媒体暂存 | 进程内 Store | `ContextMemory` | 图片/语音/文件/TTS/outbound 等 |
 | Agent Trace | H2 文件库 | `TraceStore` | 链路追踪，与对话记忆分离 |
+
+---
+
+## 九、12306 火车票（service/train）
+
+```
+TrainTicketTool
+    → TrainQueryService (Train12306DirectService)
+        → StationRegistry   懒加载 station_name.js，站名→telecode
+        → Train12306ApiClient  init cookie + queryG/O/Z/A 轮询
+        → TrainTicketParser   解析 pipe 分隔余票行
+```
+
+**说明**：原 12306 MCP（stdio JSON-RPC）已弃用，改为直连官方 `queryG` 等接口。Skill 层通过 `TrainStationResolver` 将州/景区映射为具体站名后再查票。

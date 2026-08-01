@@ -2,6 +2,7 @@ package com.example.demo.agent.llm;
 
 
 
+import com.example.demo.agent.memory.ContextMemory;
 import com.example.demo.agent.memory.MemoryService;
 
 import org.springframework.stereotype.Component;
@@ -46,6 +47,8 @@ public class PromptBuilder {
 
     private final MemoryService memoryService;
 
+    private final ContextMemory contextMemory;
+
     private final Clock clock;
 
     private static final int MAX_ROUNDS = 7;
@@ -54,15 +57,16 @@ public class PromptBuilder {
 
     /**
 
-     * @param memoryService 对话短期记忆
-
-     * @param clock         系统时钟（注入实际日期时间）
-
+     * @param memoryService  对话短期记忆
+     * @param contextMemory  会话暂存（滴滴估价等）
+     * @param clock            系统时钟（注入实际日期时间）
      */
 
-    public PromptBuilder(MemoryService memoryService, Clock clock) {
+    public PromptBuilder(MemoryService memoryService, ContextMemory contextMemory, Clock clock) {
 
         this.memoryService = memoryService;
+
+        this.contextMemory = contextMemory;
 
         this.clock = clock;
 
@@ -102,7 +106,9 @@ public class PromptBuilder {
 
         sb.append("规则：\n");
 
-        sb.append("- Tool 元问题（问有哪些工具/有没有某工具等）→ 只调用 tool_list，不要调用被问到的那个工具\n");
+        sb.append("- Tool 元问题（问有哪些工具/有没有某工具等）→ 只调用 tool_list，不要调用被问到的那个 Tool\n");
+        sb.append("- 多轮 Skill（绑定麦当劳、点餐、领券、滴滴叫车、出行规划）→ skill_invoke(skill, action)；"
+                + "只读麦当劳查询仍用 mcdonalds_query；禁止用 mcdonalds_query 做绑定/下单\n");
 
         sb.append("- 语音/TTS：不要在回复正文里写舞台说明。调用 voice(action=list|set|reply|repeat, profile可选)\n");
 
@@ -142,7 +148,11 @@ public class PromptBuilder {
 
         sb.append("- 用户要看照片、找真实图片 → image_search（英文关键词更佳）\n");
         sb.append("- 用户发了一个文件 → file_read\n");
-        sb.append("- 用户要求导出、下载、发文件、生成文件 → 必须调 file_write，不要用嘴答应\n\n");
+        sb.append("- 用户要求导出、下载、发文件、生成文件 → 必须调 file_write，不要用嘴答应\n");
+        sb.append("- 用户要求创建/写入/追加飞书文档 → 必须调 feishu_docs"
+                + "（create_doc 或 append_content）；"
+                + "先查资讯再写入时，拿到内容后务必再调 append_content，"
+                + "禁止只在聊天里复述而不写入文档\n\n");
 
         // 知识库参考（企业文档/个人知识）— 用用户原话检索
         String knowledgeContext = memoryService.buildKnowledgeContext(userId, userMessage);
@@ -186,9 +196,20 @@ public class PromptBuilder {
 
             }
 
-            sb.append("\n信息是否足够回答？足够就回复，不够继续调工具。");
+            sb.append("\n信息是否足够完成用户任务？够了就回复；不够或写入类任务尚未调写入工具时，继续调工具。");
             if (toolResults.stream().anyMatch(tr -> "kaiqiu".equals(tr.tool()))) {
                 sb.append(" kaiqiu 已返回开球网数据时，直接整理回复，禁止再调 web_search。");
+            }
+            boolean hasFeishuRead = toolResults.stream().anyMatch(tr ->
+                    "feishu_docs".equals(tr.tool())
+                            && tr.input() != null
+                            && (tr.input().contains("read_doc") || tr.input().contains("search_docs")));
+            boolean hasFeishuWrite = toolResults.stream().anyMatch(tr ->
+                    "feishu_docs".equals(tr.tool())
+                            && tr.input() != null
+                            && (tr.input().contains("append_content") || tr.input().contains("create_doc")));
+            if (hasFeishuRead && !hasFeishuWrite) {
+                sb.append(" 若用户要求写入文档，当前仅完成读取，请继续调用 feishu_docs append_content。");
             }
             sb.append("\n");
 

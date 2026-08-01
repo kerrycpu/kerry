@@ -1,5 +1,5 @@
 ---
-description: 生成/修改 Java 代码时必须补充类与方法 Javadoc（全局生效）
+description: 
 alwaysApply: true
 ---
 

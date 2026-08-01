@@ -4,7 +4,21 @@ import com.example.demo.agent.extraction.MessageExtractor;
 import com.example.demo.agent.extraction.MessageExtractor.ExtractedMessage;
 import com.example.demo.agent.extraction.MessageExtractor.VoiceInfo;
 import com.example.demo.agent.handler.MessageHandler;
+import com.example.demo.agent.memory.ContextMemory;
+import com.example.demo.agent.memory.McDonaldsBindOtpStore;
+import com.example.demo.agent.memory.McDonaldsUserBindingStore;
+import com.example.demo.agent.routing.AgentMessageRouter;
+import com.example.demo.agent.routing.AgentRoute;
+import com.example.demo.agent.routing.AgentSuspendStack;
+import com.example.demo.agent.memory.MemoryService;
+import com.example.demo.agent.IlinkReplySender;
+import com.example.demo.agent.RecordingReplySender;
+import com.example.demo.agent.routing.RouteDecision;
+import com.example.demo.agent.routing.contributor.SkillRouteContributor;
 import com.example.demo.agent.skill.SkillExecutor;
+import com.example.demo.agent.skill.didi.DidiRideSessionStore;
+import com.example.demo.agent.skill.didi.DidiSkillExecutor;
+import com.example.demo.agent.skill.mcdonalds.McDonaldsSessionStore;
 import com.example.demo.agent.trace.AgentTraceRecorder;
 import com.github.wechat.ilink.sdk.ILinkClient;
 import com.github.wechat.ilink.sdk.core.model.WeixinMessage;
@@ -37,16 +51,46 @@ public class AgentDispatcher {
     /** Spring 自动收集所有 MessageHandler 实现，按 {@code @Order} 排序 */
     private final List<MessageHandler> handlers;
     private final AgentTraceRecorder traceRecorder;
+    private final AgentMessageRouter messageRouter;
+    private final List<SkillRouteContributor> routeContributors;
+    private final DidiSkillExecutor didiSkillExecutor;
     private final SkillExecutor skillExecutor;
+    private final DidiRideSessionStore didiRideSessionStore;
+    private final McDonaldsSessionStore mcdSessionStore;
+    private final McDonaldsUserBindingStore mcdBindingStore;
+    private final McDonaldsBindOtpStore mcdBindOtpStore;
+    private final AgentSuspendStack suspendStack;
+    private final ContextMemory contextMemory;
+    private final MemoryService memoryService;
 
     public AgentDispatcher(MessageExtractor messageExtractor,
                            List<MessageHandler> handlers,
                            AgentTraceRecorder traceRecorder,
-                           SkillExecutor skillExecutor) {
+                           AgentMessageRouter messageRouter,
+                           List<SkillRouteContributor> routeContributors,
+                           DidiSkillExecutor didiSkillExecutor,
+                           SkillExecutor skillExecutor,
+                           DidiRideSessionStore didiRideSessionStore,
+                           McDonaldsSessionStore mcdSessionStore,
+                           McDonaldsUserBindingStore mcdBindingStore,
+                           McDonaldsBindOtpStore mcdBindOtpStore,
+                           AgentSuspendStack suspendStack,
+                           ContextMemory contextMemory,
+                           MemoryService memoryService) {
         this.messageExtractor = messageExtractor;
         this.handlers = handlers;
         this.traceRecorder = traceRecorder;
+        this.messageRouter = messageRouter;
+        this.routeContributors = routeContributors;
+        this.didiSkillExecutor = didiSkillExecutor;
         this.skillExecutor = skillExecutor;
+        this.didiRideSessionStore = didiRideSessionStore;
+        this.mcdSessionStore = mcdSessionStore;
+        this.mcdBindingStore = mcdBindingStore;
+        this.mcdBindOtpStore = mcdBindOtpStore;
+        this.suspendStack = suspendStack;
+        this.contextMemory = contextMemory;
+        this.memoryService = memoryService;
     }
 
     /**
@@ -105,17 +149,31 @@ public class AgentDispatcher {
                 imageBytes, voiceBytes, encodeType, sampleRate, fileBytes, fileName, traceRecorder,
                 PendingMessageCheck.get());
 
-        // 6. Skill 工作流匹配（仅文字消息，≥5 字）
-        if (text != null && text.length() >= 5 && imageBytes == null && fileBytes == null) {
+        // 6. 统一 LLM 路由 → Skill / ChatHandler（仅文字消息）
+        if (text != null && imageBytes == null && fileBytes == null) {
             try {
-                if (skillExecutor.tryHandle(ctx.getFromUserId(), text, client)) {
-                    log.info("Skill 已接管 userId={}", ctx.getFromUserId());
-                    traceRecorder.mark("skill");
+                RouteDecision decision = messageRouter.route(ctx.getFromUserId(), text);
+                applyClearFlags(ctx.getFromUserId(), decision);
+
+                if (dispatchRoutedSkill(ctx.getFromUserId(), text, client, decision)) {
                     traceRecorder.finish();
                     return;
                 }
             } catch (Exception e) {
-                log.error("Skill 匹配失败，回退正常流程: {}", e.getMessage());
+                log.error("统一路由失败，尝试规则兜底: {}", e.getMessage());
+                try {
+                    if (didiSkillExecutor.tryHandleRuleBased(ctx.getFromUserId(), text,
+                            IlinkReplySender.from(client))) {
+                        log.info("DidiSkill 规则兜底已接管 userId={}", ctx.getFromUserId());
+                        memoryService.appendSkillTurn(ctx.getFromUserId(), "滴滴打车", text,
+                                "(Skill 已回复，详见上条微信消息)");
+                        traceRecorder.mark("didi-skill-fallback");
+                        traceRecorder.finish();
+                        return;
+                    }
+                } catch (IOException ioEx) {
+                    log.error("DidiSkill 规则兜底失败: {}", ioEx.getMessage());
+                }
             }
         }
 
@@ -167,4 +225,55 @@ public class AgentDispatcher {
         return "text";
     }
 
+    private void applyClearFlags(String userId, RouteDecision decision) {
+        if (decision.clearTravelPending()) {
+            skillExecutor.clearPending(userId);
+            log.info("已清除旅游 Skill pending userId={}", userId);
+        }
+        if (decision.clearDidiSession()) {
+            didiRideSessionStore.clear(userId);
+            contextMemory.clearPendingDidiRide(userId);
+            contextMemory.clearPendingDidiLocation(userId);
+            log.info("已清除滴滴 Skill 会话 userId={}", userId);
+        }
+        if (decision.clearMcdSession()) {
+            mcdSessionStore.clear(userId);
+            log.info("已清除麦当劳 Skill 会话 userId={}", userId);
+        }
+    }
+
+    private boolean dispatchRoutedSkill(String userId, String text, ILinkClient client,
+                                        RouteDecision decision) throws IOException {
+        if (decision.route() == AgentRoute.CHAT) {
+            return false;
+        }
+        RecordingReplySender.Wrapped wrapped = RecordingReplySender.wrap(client);
+        String skillLabel = skillLabelFor(decision.route());
+        for (SkillRouteContributor contributor : routeContributors) {
+            if (contributor.dispatch(userId, text, wrapped.sender(), decision)) {
+                if (wrapped.hasReply()) {
+                    memoryService.appendSkillTurn(userId, skillLabel, text, wrapped.collectedReply());
+                }
+                String mark = switch (decision.route()) {
+                    case MCDONALDS, CONTINUE_MCDONALDS -> "mcd-skill";
+                    case DIDI, CONTINUE_DIDI -> "didi-skill";
+                    case TRAVEL, CONTINUE_TRAVEL -> "skill";
+                    default -> "skill-route";
+                };
+                traceRecorder.mark(mark);
+                log.info("Skill 路由已处理 userId={} route={}", userId, decision.route());
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String skillLabelFor(AgentRoute route) {
+        return switch (route) {
+            case MCDONALDS, CONTINUE_MCDONALDS -> "麦当劳";
+            case DIDI, CONTINUE_DIDI -> "滴滴打车";
+            case TRAVEL, CONTINUE_TRAVEL -> "出行规划";
+            default -> "Skill";
+        };
+    }
 }
