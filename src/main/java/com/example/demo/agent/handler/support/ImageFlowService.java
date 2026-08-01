@@ -31,6 +31,8 @@ public class ImageFlowService {
     private final Clock clock;
     private final Duration imageWait;
     private final Map<String, Map<UUID, ScheduledFuture<?>>> imageTimeouts = new ConcurrentHashMap<>();
+    /** 最近一张图片原始 bytes，供 OCR 等工具使用（用后即删） */
+    private final Map<String, byte[]> lastImageBytes = new ConcurrentHashMap<>();
 
     public ImageFlowService(LlmClient llmClient, ContextMemory contextMemory,
                             @Qualifier("agentTaskScheduler") TaskScheduler taskScheduler,
@@ -47,6 +49,18 @@ public class ImageFlowService {
         return llmClient.call(
                 "请用不超过100个中文字符描述图片，覆盖关键文字、主要物体和场景。",
                 imageBytes).content();
+    }
+
+    /** 缓存最近一张图片的原始 bytes，供下游 Tool（如发票验真）取用。 */
+    public void cacheLastImageBytes(String userId, byte[] imageBytes) {
+        if (imageBytes != null && imageBytes.length > 0) {
+            lastImageBytes.put(userId, imageBytes);
+        }
+    }
+
+    /** 取出并删除最近图片 bytes（用后即删，不保留发票数据）。 */
+    public byte[] takeLastImageBytes(String userId) {
+        return lastImageBytes.remove(userId);
     }
 
     public boolean isPureImageMessage(String userMessage) {
