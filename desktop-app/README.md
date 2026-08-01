@@ -1,8 +1,8 @@
-# 306 Agent 桌面聊天（Phase B）
+# 306 Agent 桌面聊天
 
-浏览器版聊天页，对接后端 `POST /api/desktop/chat/stream`。
+对接后端 `POST /api/desktop/chat/stream`，支持浏览器与 Tauri 桌面窗口。
 
-## 运行
+## 方式一：浏览器开发页
 
 1. 启动后端（默认 `8080`）：
 
@@ -19,6 +19,17 @@ npm install
 npm run dev
 ```
 
-3. 打开 http://localhost:5173 ，输入消息即可看到流式回复。
+3. 打开 http://localhost:5173 。
 
-可选：设置 `VITE_API_BASE_URL=http://127.0.0.1:8080`（不设置时走 Vite 代理）。
+## 方式二：桌面窗口（Tauri）
+
+需已安装 Rust（`cargo --version` 可用）。
+
+```powershell
+cd D:\xly\306-token\desktop-app
+npm run tauri:dev
+```
+
+会弹出独立窗口；请先确保后端已启动，否则聊天会提示连不上。
+
+可选：设置 `VITE_API_BASE_URL=http://127.0.0.1:8080`。

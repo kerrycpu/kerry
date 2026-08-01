@@ -26,7 +26,11 @@ export default function App() {
   const [loading, setLoading] = useState(false);
 
   const apiBase = useMemo(
-    () => import.meta.env.VITE_API_BASE_URL ?? '',
+    () =>
+      import.meta.env.VITE_API_BASE_URL ||
+      (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
+        ? 'http://127.0.0.1:8080'
+        : ''),
     [],
   );
 
@@ -107,7 +111,12 @@ export default function App() {
         }
       }
     } catch (err) {
-      const message = err instanceof Error ? err.message : '网络错误';
+      const message =
+        err instanceof TypeError && err.message === 'Failed to fetch'
+          ? '连不上后端。请先启动：mvn spring-boot:run'
+          : err instanceof Error
+            ? err.message
+            : '网络错误';
       setMessages((prev) =>
         prev.map((m) =>
           m.id === assistantId
