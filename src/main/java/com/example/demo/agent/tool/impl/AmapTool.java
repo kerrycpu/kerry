@@ -9,14 +9,21 @@ import org.springframework.stereotype.Component;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 高德地图 Tool：地点搜索、地址解析、驾车路线。
+ *
+ * <p>用户明确要滴滴打车时不在 Tool 列表中暴露，避免与 {@link DidiTool} 抢 geocode。</p>
  */
 @Component
 public class AmapTool implements Tool {
 
     private static final int DEFAULT_LIMIT = 5;
+
+    /** 网约车/滴滴意图关键词：命中时不暴露 amap */
+    private static final Set<String> DIDI_RIDE_KEYWORDS = Set.of(
+            "滴滴", "打车", "叫车", "网约车", "出租车", "特惠快车", "didi");
 
     private final AmapService amapService;
 
@@ -37,7 +44,20 @@ public class AmapTool implements Tool {
         return "高德地图服务。"
                 + "action=search 搜地点/POI（keywords 必填，city 可选）；"
                 + "geocode 地址转坐标（address 必填）；"
-                + "route 驾车路线（origin/destination 必填，可为地址或经度,纬度）。";
+                + "route 驾车路线（origin/destination 必填，可为地址或经度,纬度）。"
+                + "滴滴打车场景请用 didi_ticket，不要用本工具。";
+    }
+
+    /**
+     * 用户消息为滴滴/网约车意图时不暴露，交给 {@link DidiTool} 内部 geocode。
+     *
+     * @param userId      用户 ID（未使用）
+     * @param userMessage 用户原始消息
+     * @return 非网约车意图时 true
+     */
+    @Override
+    public boolean supports(String userId, String userMessage) {
+        return !isDidiRideIntent(userMessage);
     }
 
     @Override
@@ -116,5 +136,18 @@ public class AmapTool implements Tool {
         } catch (NumberFormatException e) {
             return DEFAULT_LIMIT;
         }
+    }
+
+    private static boolean isDidiRideIntent(String userMessage) {
+        if (userMessage == null || userMessage.isBlank()) {
+            return false;
+        }
+        String normalized = userMessage.toLowerCase(Locale.ROOT);
+        for (String keyword : DIDI_RIDE_KEYWORDS) {
+            if (normalized.contains(keyword.toLowerCase(Locale.ROOT))) {
+                return true;
+            }
+        }
+        return false;
     }
 }

@@ -33,7 +33,7 @@ public class SkillRegistry {
     public SkillRegistry(
             List<Skill> skills,
             EmbeddingService embeddingService,
-            @Value("${agent.skill.match-threshold:0.75}") double matchThreshold) {
+            @Value("${agent.skill.match-threshold:0.60}") double matchThreshold) {
         this.skills = skills;
         this.embeddingService = embeddingService;
         this.matchThreshold = matchThreshold;
@@ -64,6 +64,21 @@ public class SkillRegistry {
             return Optional.empty();
         }
 
+        // 关键词预过滤：如果 skill 定义了 triggerKeywords，用户消息必须包含至少一个
+        String msgLower = userMessage.toLowerCase(Locale.ROOT);
+        List<Skill> candidates = skills.stream()
+                .filter(s -> {
+                    List<String> keywords = s.triggerKeywords();
+                    if (keywords.isEmpty()) return true; // 无关键词 → 通过
+                    return keywords.stream().anyMatch(k -> msgLower.contains(k.toLowerCase(Locale.ROOT)));
+                })
+                .toList();
+
+        if (candidates.isEmpty()) {
+            log.info("Skill 匹配：关键词预过滤无命中 msg={}", userMessage);
+            return Optional.empty();
+        }
+
         Optional<float[]> queryEmb = embeddingService.embed(userMessage);
         if (queryEmb.isEmpty()) {
             log.warn("Skill 匹配：用户消息 embedding 失败");
@@ -74,6 +89,9 @@ public class SkillRegistry {
         double bestScore = 0;
 
         for (var entry : skillEmbeddings.entrySet()) {
+            // 再次确认候选（skillEmbeddings 的 key 是 skillName）
+            boolean inCandidates = candidates.stream().anyMatch(s -> s.name().equals(entry.getKey()));
+            if (!inCandidates) continue;
             double score = cosineSimilarity(queryEmb.get(), entry.getValue());
             if (score > bestScore) {
                 bestScore = score;
@@ -93,7 +111,7 @@ public class SkillRegistry {
             }
         }
 
-        log.debug("Skill 匹配：未命中 (best={} score={})",
+        log.info("Skill 匹配：未命中 (best={} score={})",
                 matchedSkill, String.format("%.2f", bestScore));
         return Optional.empty();
     }

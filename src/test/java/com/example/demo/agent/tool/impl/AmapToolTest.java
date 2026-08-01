@@ -36,4 +36,17 @@ class AmapToolTest {
     void execute_route_requiresEndpoints() {
         assertTrue(tool.execute("{\"action\":\"route\",\"origin\":\"A\"}").startsWith("错误："));
     }
+
+    @Test
+    void supports_hidesForDidiRideIntent() {
+        assertFalse(tool.supports("user1", "帮我上滴滴打车看看从高桥云港到西湖要多少钱"));
+        assertFalse(tool.supports("user1", "特惠快车"));
+        assertFalse(tool.supports("user1", "叫个网约车去机场"));
+    }
+
+    @Test
+    void supports_allowsGeneralMapQuery() {
+        assertTrue(tool.supports("user1", "搜一下武汉大学在哪"));
+        assertTrue(tool.supports("user1", "从高桥云港到西湖驾车怎么走"));
+    }
 }

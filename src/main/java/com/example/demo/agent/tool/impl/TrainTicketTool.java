@@ -4,14 +4,16 @@ import com.example.demo.agent.tool.Tool;
 import com.example.demo.agent.tool.ToolJson;
 import com.example.demo.service.train.TrainQueryOutcome;
 import com.example.demo.service.train.TrainQueryService;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
 import java.util.Map;
 
 /**
- * 火车票余票查询 Tool，底层调用 Joooook/12306-mcp。
+ * 火车票余票查询 Tool，底层直连 12306 官方接口。
  */
+@Slf4j
 @Component
 public class TrainTicketTool implements Tool {
 
@@ -62,10 +64,14 @@ public class TrainTicketTool implements Tool {
         String from = ToolJson.field(input, "from");
         String to = ToolJson.field(input, "to");
         String date = ToolJson.field(input, "date");
-        String trainType = ToolJson.field(input, "train_type");
+        String trainType = ToolJson.field(input, "train_type", "");
         int limit = parseLimit(ToolJson.field(input, "limit", ""));
+        log.info("TrainTicketTool 开始查询: from={} to={} date={} type={} limit={}",
+                from, to, date, trainType, limit);
 
         TrainQueryOutcome outcome = trainQueryService.query(from, to, date, trainType, limit);
+        log.info("TrainTicketTool 查询结果: ok={} text={}",
+                outcome.ok(), outcome.text() != null ? outcome.text().substring(0, Math.min(100, outcome.text().length())) : "null");
         if (!outcome.ok()) {
             return outcome.errorMessage();
         }
