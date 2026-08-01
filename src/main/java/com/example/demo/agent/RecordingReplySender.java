@@ -23,7 +23,17 @@ public final class RecordingReplySender implements ReplySender {
      * @return 可传给 Skill 的发送器与采集句柄
      */
     public static Wrapped wrap(ILinkClient client) {
-        RecordingReplySender recorder = new RecordingReplySender(IlinkReplySender.from(client));
+        return wrap(IlinkReplySender.from(client));
+    }
+
+    /**
+     * 包装任意 {@link ReplySender} 并开启回复采集。
+     *
+     * @param delegate 真实发送器（如桌面流式 sender）
+     * @return 可传给 Skill 的发送器与采集句柄
+     */
+    public static Wrapped wrap(ReplySender delegate) {
+        RecordingReplySender recorder = new RecordingReplySender(delegate);
         return new Wrapped(recorder, recorder);
     }
 

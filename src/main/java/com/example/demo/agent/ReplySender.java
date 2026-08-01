@@ -36,4 +36,13 @@ public interface ReplySender {
      * @param caption  说明
      */
     void sendFile(String userId, byte[] data, String fileName, String caption) throws IOException;
+
+    /**
+     * 是否支持 TTS 语音文件等 iLink 特有出站能力。
+     *
+     * @return 桌面等非微信通道为 {@code false}
+     */
+    default boolean supportsVoiceFile() {
+        return false;
+    }
 }

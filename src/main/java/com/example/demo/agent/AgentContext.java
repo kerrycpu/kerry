@@ -18,6 +18,7 @@ public class AgentContext {
     private final String fromUserId;
     private final String content;
     private final ILinkClient client;
+    private final ReplySender replySender;
     private final byte[] imageBytes;
     private final byte[] voiceBytes;
     private final int voiceEncodeType;
@@ -44,9 +45,25 @@ public class AgentContext {
                         byte[] fileBytes, String fileName,
                         AgentTraceRecorder traceRecorder,
                         Supplier<Boolean> hasPendingMessageChecker) {
+        this(fromUserId, content, client,
+                client != null ? IlinkReplySender.from(client) : null,
+                imageBytes, voiceBytes, voiceEncodeType, voiceSampleRate,
+                fileBytes, fileName, traceRecorder, hasPendingMessageChecker);
+    }
+
+    /**
+     * 完整构造：微信路径传 {@code client}，桌面路径传 {@code replySender}（{@code client} 可为 null）。
+     */
+    public AgentContext(String fromUserId, String content, ILinkClient client, ReplySender replySender,
+                        byte[] imageBytes, byte[] voiceBytes,
+                        int voiceEncodeType, int voiceSampleRate,
+                        byte[] fileBytes, String fileName,
+                        AgentTraceRecorder traceRecorder,
+                        Supplier<Boolean> hasPendingMessageChecker) {
         this.fromUserId = fromUserId;
         this.content = content;
         this.client = client;
+        this.replySender = replySender;
         this.imageBytes = imageBytes;
         this.voiceBytes = voiceBytes;
         this.voiceEncodeType = voiceEncodeType;
@@ -71,10 +88,10 @@ public class AgentContext {
     public void reply(String text) throws IOException {
         long started = System.nanoTime();
         try {
-            client.sendText(fromUserId, text);
+            replySender.sendText(fromUserId, text);
         } finally {
             long replyMs = (System.nanoTime() - started) / 1_000_000;
-            log.info("LATENCY stage=wechat_reply replyMs={} textLength={}",
+            log.info("LATENCY stage=reply replyMs={} textLength={}",
                     replyMs, text == null ? 0 : text.length());
             if (traceRecorder != null && traceRecorder.isActive()) {
                 traceRecorder.text("reply", text);

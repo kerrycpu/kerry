@@ -155,7 +155,7 @@ public class AgentDispatcher {
                 RouteDecision decision = messageRouter.route(ctx.getFromUserId(), text);
                 applyClearFlags(ctx.getFromUserId(), decision);
 
-                if (dispatchRoutedSkill(ctx.getFromUserId(), text, client, decision)) {
+                if (dispatchRoutedSkill(ctx.getFromUserId(), text, IlinkReplySender.from(client), decision)) {
                     traceRecorder.finish();
                     return;
                 }
@@ -242,12 +242,71 @@ public class AgentDispatcher {
         }
     }
 
-    private boolean dispatchRoutedSkill(String userId, String text, ILinkClient client,
+    /**
+     * 桌面/HTTP 文字入口：路由 + Handler，回复走 {@link ReplySender}。
+     *
+     * @param userId 用户 ID（桌面约定 {@code desktop:sessionId}）
+     * @param text   用户文字
+     * @param sender 流式或一次性回复出口
+     * @throws IOException 分发或回复失败时抛出
+     */
+    public void dispatchText(String userId, String text, ReplySender sender) throws IOException {
+        if (text == null || text.isBlank()) {
+            return;
+        }
+        traceRecorder.begin(userId, text, "text");
+        AgentContext ctx = new AgentContext(userId, text, null, sender,
+                null, null, 0, 0, null, null, traceRecorder, null);
+        try {
+            try {
+                RouteDecision decision = messageRouter.route(userId, text);
+                applyClearFlags(userId, decision);
+                if (dispatchRoutedSkill(userId, text, sender, decision)) {
+                    return;
+                }
+            } catch (Exception e) {
+                log.error("桌面统一路由失败，尝试规则兜底: {}", e.getMessage());
+                try {
+                    if (didiSkillExecutor.tryHandleRuleBased(userId, text, sender)) {
+                        log.info("DidiSkill 规则兜底已接管 userId={}", userId);
+                        memoryService.appendSkillTurn(userId, "滴滴打车", text,
+                                "(Skill 已回复，详见上条消息)");
+                        traceRecorder.mark("didi-skill-fallback");
+                        return;
+                    }
+                } catch (IOException ioEx) {
+                    log.error("DidiSkill 规则兜底失败: {}", ioEx.getMessage());
+                }
+            }
+            for (MessageHandler handler : handlers) {
+                if (handler.matches(text)) {
+                    long started = System.nanoTime();
+                    traceRecorder.setHandler(handler.getClass().getSimpleName());
+                    try {
+                        handler.handle(ctx);
+                    } catch (Exception e) {
+                        log.error("handler 处理失败: {}", e.getMessage(), e);
+                        traceRecorder.fail(e.getMessage());
+                        ctx.reply("处理失败，请稍后重试");
+                    } finally {
+                        log.info("LATENCY stage=handler handler={} handlerMs={}",
+                                handler.getClass().getSimpleName(),
+                                (System.nanoTime() - started) / 1_000_000);
+                    }
+                    return;
+                }
+            }
+        } finally {
+            traceRecorder.finish();
+        }
+    }
+
+    private boolean dispatchRoutedSkill(String userId, String text, ReplySender sender,
                                         RouteDecision decision) throws IOException {
         if (decision.route() == AgentRoute.CHAT) {
             return false;
         }
-        RecordingReplySender.Wrapped wrapped = RecordingReplySender.wrap(client);
+        RecordingReplySender.Wrapped wrapped = RecordingReplySender.wrap(sender);
         String skillLabel = skillLabelFor(decision.route());
         for (SkillRouteContributor contributor : routeContributors) {
             if (contributor.dispatch(userId, text, wrapped.sender(), decision)) {

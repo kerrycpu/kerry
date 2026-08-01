@@ -1,0 +1,101 @@
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+  background: #0f1115;
+  color: #e8eaed;
+}
+
+#root {
+  min-height: 100vh;
+}
+
+.app {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 24px 16px 80px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-height: 100vh;
+}
+
+.header h1 {
+  margin: 0 0 4px;
+  font-size: 1.25rem;
+}
+
+.header p {
+  margin: 0;
+  color: #9aa0a6;
+  font-size: 0.875rem;
+}
+
+.messages {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.bubble {
+  padding: 12px 14px;
+  border-radius: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.bubble.user {
+  align-self: flex-end;
+  background: #1a73e8;
+  color: #fff;
+  max-width: 85%;
+}
+
+.bubble.assistant {
+  align-self: flex-start;
+  background: #1e2229;
+  border: 1px solid #2a2f38;
+  max-width: 95%;
+}
+
+.bubble.error {
+  border-color: #b3261e;
+  color: #ffb4ab;
+}
+
+.composer {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  gap: 8px;
+  background: #0f1115;
+  padding-top: 8px;
+}
+
+.composer input {
+  flex: 1;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid #2a2f38;
+  background: #151922;
+  color: inherit;
+}
+
+.composer button {
+  padding: 0 16px;
+  border-radius: 10px;
+  border: none;
+  background: #1a73e8;
+  color: #fff;
+  cursor: pointer;
+}
+
+.composer button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}

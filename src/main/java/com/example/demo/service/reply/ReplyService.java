@@ -1,6 +1,7 @@
 package com.example.demo.service.reply;
 
 import com.example.demo.agent.AgentContext;
+import com.example.demo.agent.ReplySender;
 import com.example.demo.service.speech.tts.SynthesizedVoice;
 import com.example.demo.service.speech.tts.TtsOptions;
 import com.example.demo.service.speech.voice.VoicePreferenceResolver;
@@ -75,7 +76,8 @@ public class ReplyService {
     public void replyPreferringVoice(
             AgentContext ctx, String text, boolean preferVoice, Optional<VoiceProfile> voiceOverride)
             throws IOException {
-        replyPreferringVoice(ctx.getFromUserId(), ctx.getClient(), text, preferVoice, voiceOverride);
+        replyPreferringVoice(ctx.getFromUserId(), ctx.getReplySender(), ctx.getClient(),
+                text, preferVoice, voiceOverride);
     }
 
     /**
@@ -92,13 +94,33 @@ public class ReplyService {
             String userId, ILinkClient client, String text,
             boolean preferVoice, Optional<VoiceProfile> voiceOverride)
             throws IOException {
-        if (preferVoice && shouldReplyWithVoice(text)) {
+        ReplySender sender = client != null ? com.example.demo.agent.IlinkReplySender.from(client) : null;
+        replyPreferringVoice(userId, sender, client, text, preferVoice, voiceOverride);
+    }
+
+    /**
+     * 通过 {@link ReplySender} 发送回复；非 iLink 通道仅发文字。
+     *
+     * @param userId        用户 ID
+     * @param sender        回复出口
+     * @param client        iLink 客户端（TTS 需要；桌面可为 null）
+     * @param text          LLM 回复文字
+     * @param preferVoice   true 时优先尝试 TTS
+     * @param voiceOverride 本条消息临时指定音色
+     * @throws IOException 发送消息失败时抛出
+     */
+    public void replyPreferringVoice(
+            String userId, ReplySender sender, ILinkClient client, String text,
+            boolean preferVoice, Optional<VoiceProfile> voiceOverride)
+            throws IOException {
+        if (sender != null && sender.supportsVoiceFile()
+                && preferVoice && shouldReplyWithVoice(text) && client != null) {
             TtsOptions options = voicePreferenceResolver.toTtsOptions(userId, voiceOverride);
             var voice = voiceSynthesisService.synthesize(text, options);
             if (voice.isPresent()) {
                 sendAsFile(userId, client, voice.get());
                 if (textFallback) {
-                    client.sendText(userId, text);
+                    sender.sendText(userId, text);
                 }
                 return;
             }
@@ -108,9 +130,9 @@ public class ReplyService {
         }
         long started = System.nanoTime();
         try {
-            client.sendText(userId, text);
+            sender.sendText(userId, text);
         } finally {
-            log.info("LATENCY stage=wechat_reply replyMs={} textLength={}",
+            log.info("LATENCY stage=reply replyMs={} textLength={}",
                     (System.nanoTime() - started) / 1_000_000, text == null ? 0 : text.length());
         }
     }

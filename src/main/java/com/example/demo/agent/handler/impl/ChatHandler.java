@@ -70,11 +70,15 @@ public class ChatHandler implements MessageHandler {
     @Override
     public void handle(AgentContext ctx) throws IOException {
         String userId = ctx.getFromUserId();
-        contextMemory.bindReplyClient(userId, ctx.getClient());
+        if (ctx.getClient() != null) {
+            contextMemory.bindReplyClient(userId, ctx.getClient());
+        }
         try {
             handleMessage(ctx);
         } finally {
-            contextMemory.unbindReplyClient(userId);
+            if (ctx.getClient() != null) {
+                contextMemory.unbindReplyClient(userId);
+            }
         }
     }
 
@@ -152,8 +156,10 @@ public class ChatHandler implements MessageHandler {
                 traceRecorder.mark("image_wait");
                 PendingImage pending = imageFlowService.storePureImage(userId, visualDesc);
                 imageFlowService.scheduleTimeout(userId, pending, p -> {
-                    try { ctx.getClient().sendText(userId, "【图" + p.sequence() + "】分析结果\n" + p.visualDesc()); }
-                    catch (IOException e) { log.error("图片超时回复失败: {}", e.getMessage()); }
+                    try {
+                        ctx.getReplySender().sendText(userId,
+                                "【图" + p.sequence() + "】分析结果\n" + p.visualDesc());
+                    } catch (IOException e) { log.error("图片超时回复失败: {}", e.getMessage()); }
                 });
                 int waiting = contextMemory.countPendingImages(userId);
                 ctx.reply("图片" + pending.sequence() + "分析完成，" + imageFlowService.imageWait().toSeconds()
@@ -202,7 +208,7 @@ public class ChatHandler implements MessageHandler {
         String userId = ctx.getFromUserId();
         ContextMemory.OutboundFile outFile = contextMemory.takeOutboundFile(userId);
         if (outFile != null) {
-            ctx.getClient().sendFile(userId, outFile.bytes(), outFile.fileName(), "文件");
+            ctx.getReplySender().sendFile(userId, outFile.bytes(), outFile.fileName(), "文件");
             log.info("├─ [发送文件] {}KB file={}", outFile.bytes().length / 1024, outFile.fileName());
             traceRecorder.text("file", outFile.fileName());
         }
@@ -212,7 +218,7 @@ public class ChatHandler implements MessageHandler {
             for (int i = 0; i < generatedImages.size(); i++) {
                 byte[] img = generatedImages.get(i);
                 String filename = generatedImages.size() == 1 ? "generated.png" : "generated-" + (i + 1) + ".png";
-                ctx.getClient().sendImage(userId, img, filename, "");
+                ctx.getReplySender().sendImage(userId, img, filename, "");
                 log.info("├─ [发送图片] {}KB file={}", img.length / 1024, filename);
                 traceRecorder.text("image", filename);
             }

@@ -39,4 +39,9 @@ public final class IlinkReplySender implements ReplySender {
     public void sendFile(String userId, byte[] data, String fileName, String caption) throws IOException {
         client.sendFile(userId, data, fileName, caption);
     }
+
+    @Override
+    public boolean supportsVoiceFile() {
+        return true;
+    }
 }
