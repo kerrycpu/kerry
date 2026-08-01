@@ -11,6 +11,8 @@ interface ChatMessage {
 
 const SESSION_KEY = 'desktop-agent-session-id';
 
+const QUICK_EMOJIS = ['😀', '😂', '🥰', '😎', '🤔', '👍', '🎉', '❤️', '🐱', '🍔'];
+
 function loadSessionId(): string {
   const saved = localStorage.getItem(SESSION_KEY);
   if (saved) return saved;
@@ -132,8 +134,11 @@ export default function App() {
   return (
     <div className="app">
       <header className="header">
-        <h1>306 Agent 桌面聊天</h1>
-        <p>会话 {sessionId.slice(0, 8)}… · 流式 NDJSON</p>
+        <div className="avatar">🤖</div>
+        <div>
+          <h1>306 Agent</h1>
+          <p>你的贴心小助手 · 会话 {sessionId.slice(0, 8)}</p>
+        </div>
       </header>
 
       <div className="messages">
@@ -142,22 +147,51 @@ export default function App() {
             key={m.id}
             className={`bubble ${m.role}${m.error ? ' error' : ''}`}
           >
-            {m.content || (loading && m.role === 'assistant' ? '…' : '')}
+            {m.content ? (
+              m.content
+            ) : loading && m.role === 'assistant' ? (
+              <span className="typing">
+                <span />
+                <span />
+                <span />
+              </span>
+            ) : (
+              ''
+            )}
           </div>
         ))}
       </div>
 
-      <form className="composer" onSubmit={onSubmit}>
-        <input
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          placeholder="输入消息，Enter 发送"
-          disabled={loading}
-        />
-        <button type="submit" disabled={loading || !input.trim()}>
-          发送
-        </button>
-      </form>
+      <div className="composer-wrap">
+        <div className="emoji-row">
+          {QUICK_EMOJIS.map((emoji) => (
+            <button
+              key={emoji}
+              type="button"
+              onClick={() => setInput((v) => v + emoji)}
+              aria-label={emoji}
+            >
+              {emoji}
+            </button>
+          ))}
+        </div>
+        <form className="composer" onSubmit={onSubmit}>
+          <input
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            placeholder="说点什么吧…"
+            disabled={loading}
+          />
+          <button
+            className="send"
+            type="submit"
+            disabled={loading || !input.trim()}
+            aria-label="发送"
+          >
+            🚀
+          </button>
+        </form>
+      </div>
     </div>
   );
 }

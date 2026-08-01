@@ -4,9 +4,9 @@
 
 body {
   margin: 0;
-  font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
-  background: #0f1115;
-  color: #e8eaed;
+  font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+  background: linear-gradient(135deg, #ffeef8 0%, #fff3e0 50%, #e8f4ff 100%);
+  color: #4a3f55;
 }
 
 #root {
@@ -14,88 +14,214 @@ body {
 }
 
 .app {
-  max-width: 720px;
+  max-width: 640px;
   margin: 0 auto;
-  padding: 24px 16px 80px;
+  padding: 20px 16px 90px;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 14px;
   min-height: 100vh;
 }
 
+/* ---------- 顶栏 ---------- */
+.header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 18px;
+  background: rgba(255, 255, 255, 0.75);
+  backdrop-filter: blur(10px);
+  border-radius: 24px;
+  box-shadow: 0 4px 16px rgba(255, 150, 200, 0.18);
+}
+
+.avatar {
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #ff9a9e, #fecfef);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 26px;
+  box-shadow: 0 3px 10px rgba(255, 154, 158, 0.4);
+}
+
 .header h1 {
-  margin: 0 0 4px;
-  font-size: 1.25rem;
+  margin: 0;
+  font-size: 1.1rem;
+  color: #d16ba5;
 }
 
 .header p {
-  margin: 0;
-  color: #9aa0a6;
-  font-size: 0.875rem;
+  margin: 2px 0 0;
+  font-size: 0.75rem;
+  color: #b39ddb;
 }
 
+/* ---------- 消息区 ---------- */
 .messages {
   flex: 1;
   display: flex;
   flex-direction: column;
   gap: 12px;
+  padding: 4px 2px;
 }
 
 .bubble {
-  padding: 12px 14px;
-  border-radius: 12px;
-  line-height: 1.5;
+  padding: 12px 18px;
+  line-height: 1.6;
   white-space: pre-wrap;
   word-break: break-word;
+  animation: pop 0.25s ease;
+}
+
+@keyframes pop {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
 }
 
 .bubble.user {
   align-self: flex-end;
-  background: #1a73e8;
+  max-width: 80%;
   color: #fff;
-  max-width: 85%;
+  background: linear-gradient(135deg, #ff9a9e 0%, #ff6a95 100%);
+  border-radius: 22px 22px 6px 22px;
+  box-shadow: 0 4px 14px rgba(255, 106, 149, 0.35);
 }
 
 .bubble.assistant {
   align-self: flex-start;
-  background: #1e2229;
-  border: 1px solid #2a2f38;
-  max-width: 95%;
+  max-width: 92%;
+  background: rgba(255, 255, 255, 0.9);
+  border: 2px solid #ffd6ec;
+  border-radius: 22px 22px 22px 6px;
+  box-shadow: 0 4px 14px rgba(180, 150, 220, 0.15);
+}
+
+.bubble.assistant:empty::before,
+.bubble.assistant.loading::after {
+  content: '';
 }
 
 .bubble.error {
-  border-color: #b3261e;
-  color: #ffb4ab;
+  border-color: #ff8a80;
+  background: #fff0ee;
+  color: #c62828;
+}
+
+.typing {
+  display: inline-flex;
+  gap: 4px;
+  padding: 4px 2px;
+}
+
+.typing span {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #d16ba5;
+  animation: bounce 1.2s infinite;
+}
+
+.typing span:nth-child(2) {
+  animation-delay: 0.15s;
+  background: #ff9a9e;
+}
+
+.typing span:nth-child(3) {
+  animation-delay: 0.3s;
+  background: #ffd166;
+}
+
+@keyframes bounce {
+  0%, 60%, 100% {
+    transform: translateY(0);
+  }
+  30% {
+    transform: translateY(-6px);
+  }
+}
+
+/* ---------- 输入区 ---------- */
+.composer-wrap {
+  position: sticky;
+  bottom: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.emoji-row {
+  display: flex;
+  gap: 6px;
+  padding: 0 6px;
+}
+
+.emoji-row button {
+  border: none;
+  background: rgba(255, 255, 255, 0.85);
+  border-radius: 14px;
+  font-size: 20px;
+  padding: 6px 9px;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(200, 150, 220, 0.18);
+  transition: transform 0.15s ease;
+}
+
+.emoji-row button:hover {
+  transform: scale(1.2) rotate(-6deg);
 }
 
 .composer {
-  position: sticky;
-  bottom: 0;
   display: flex;
   gap: 8px;
-  background: #0f1115;
-  padding-top: 8px;
+  padding: 8px;
+  background: rgba(255, 255, 255, 0.85);
+  backdrop-filter: blur(10px);
+  border-radius: 26px;
+  box-shadow: 0 6px 20px rgba(255, 150, 200, 0.25);
 }
 
 .composer input {
   flex: 1;
-  padding: 12px 14px;
-  border-radius: 10px;
-  border: 1px solid #2a2f38;
-  background: #151922;
-  color: inherit;
-}
-
-.composer button {
-  padding: 0 16px;
-  border-radius: 10px;
+  padding: 10px 16px;
   border: none;
-  background: #1a73e8;
-  color: #fff;
-  cursor: pointer;
+  outline: none;
+  border-radius: 20px;
+  background: transparent;
+  font-size: 0.95rem;
+  color: #4a3f55;
 }
 
-.composer button:disabled {
-  opacity: 0.5;
+.composer input::placeholder {
+  color: #c9a8d4;
+}
+
+.composer button.send {
+  width: 46px;
+  height: 46px;
+  border: none;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #ff9a9e, #ff6a95);
+  color: #fff;
+  font-size: 20px;
+  cursor: pointer;
+  box-shadow: 0 4px 12px rgba(255, 106, 149, 0.45);
+  transition: transform 0.15s ease;
+}
+
+.composer button.send:hover:not(:disabled) {
+  transform: scale(1.1);
+}
+
+.composer button.send:disabled {
+  opacity: 0.45;
   cursor: not-allowed;
 }
