@@ -44,3 +44,6 @@ demo-run*.log
 ### Claude Code ###
 .claude/context/
 __pycache__/
+# Claude Code 本地会话/钩子
+.claude/
+
