@@ -4,6 +4,8 @@ import com.example.demo.agent.llm.LlmClient;
 import com.example.demo.agent.llm.LlmClient.LlmResponse;
 import com.example.demo.agent.skill.SkillStep.StepImportance;
 import com.example.demo.agent.tool.ToolRegistry;
+import com.example.demo.agent.IlinkReplySender;
+import com.example.demo.agent.ReplySender;
 import com.github.wechat.ilink.sdk.ILinkClient;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -22,6 +24,7 @@ class SkillExecutorTest {
     private LlmClient llmClient;
     private ToolRegistry toolRegistry;
     private ILinkClient client;
+    private ReplySender sender;
     private SkillExecutor executor;
 
     @BeforeEach
@@ -30,14 +33,28 @@ class SkillExecutorTest {
         llmClient = mock(LlmClient.class);
         toolRegistry = mock(ToolRegistry.class);
         client = mock(ILinkClient.class);
-        executor = new SkillExecutor(skillRegistry, llmClient, toolRegistry, new ObjectMapper());
+        sender = IlinkReplySender.from(client);
+        WeatherCityResolver weatherCityResolver = mock(WeatherCityResolver.class);
+        when(weatherCityResolver.resolve(anyString(), anyString()))
+                .thenAnswer(inv -> {
+                    String hint = inv.getArgument(1, String.class);
+                    return hint != null && !hint.isBlank() ? hint : inv.getArgument(0, String.class);
+                });
+        TrainStationResolver trainStationResolver = mock(TrainStationResolver.class);
+        when(trainStationResolver.resolveToStation(anyString(), anyString()))
+                .thenAnswer(inv -> inv.getArgument(0, String.class));
+        when(trainStationResolver.resolveFromStation(anyString(), anyString()))
+                .thenAnswer(inv -> inv.getArgument(0, String.class));
+        executor = new SkillExecutor(
+                skillRegistry, llmClient, toolRegistry, new ObjectMapper(),
+                weatherCityResolver, trainStationResolver);
     }
 
     @Test
     void noMatch_returnsFalse() throws IOException {
         when(skillRegistry.match(anyString())).thenReturn(java.util.Optional.empty());
 
-        boolean handled = executor.tryHandle("user", "hello", client);
+        boolean handled = executor.tryHandle("user", "hello", sender);
 
         assertFalse(handled);
         verify(client, never()).sendText(anyString(), anyString());
@@ -52,7 +69,7 @@ class SkillExecutorTest {
                 .thenReturn(LlmResponse.text("{\"origin\":\"上海\",\"destination\":\"北京\",\"date\":\"2026-08-01\"}"));
         when(skillRegistry.all()).thenReturn(List.of(skill));
 
-        boolean handled = executor.tryHandle("user", "帮我规划去北京的行程", client);
+        boolean handled = executor.tryHandle("user", "帮我规划去北京的行程", sender);
 
         assertTrue(handled);
         verify(client).sendText(eq("user"), contains("上海"));
@@ -69,7 +86,7 @@ class SkillExecutorTest {
         when(llmClient.call(contains("北京")))
                 .thenReturn(LlmResponse.text("{\"origin\":\"上海\",\"destination\":\"北京\"}"));
         when(skillRegistry.all()).thenReturn(List.of(skill));
-        executor.tryHandle("user", "帮我规划去北京的行程", client);
+        executor.tryHandle("user", "帮我规划去北京的行程", sender);
 
         // 第二次：用户确认
         when(toolRegistry.execute(eq("weather"), eq("user"), anyString()))
@@ -77,10 +94,10 @@ class SkillExecutorTest {
         when(llmClient.call(contains("查询结果")))
                 .thenReturn(LlmResponse.text("根据查询结果，为你规划如下行程..."));
 
-        boolean handled = executor.tryHandle("user", "确认", client);
+        boolean handled = executor.tryHandle("user", "确认", sender);
 
         assertTrue(handled);
-        verify(client).sendText(eq("user"), contains("正在为你规划"));
+        verify(client).sendText(eq("user"), contains("正在查询"));
         verify(toolRegistry).execute(eq("weather"), eq("user"), anyString());
         verify(client).sendText(eq("user"), contains("行程"));
     }
@@ -93,10 +110,10 @@ class SkillExecutorTest {
         when(llmClient.call(contains("北京")))
                 .thenReturn(LlmResponse.text("{\"origin\":\"上海\",\"destination\":\"北京\"}"));
         when(skillRegistry.all()).thenReturn(List.of(skill));
-        executor.tryHandle("user", "帮我规划去北京的行程", client);
+        executor.tryHandle("user", "帮我规划去北京的行程", sender);
 
         // 用户取消
-        boolean handled = executor.tryHandle("user", "取消", client);
+        boolean handled = executor.tryHandle("user", "取消", sender);
 
         assertTrue(handled);
         verify(client).sendText(eq("user"), contains("已取消"));
