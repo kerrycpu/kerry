@@ -2,8 +2,9 @@
 
 > 来源：产品/方案说明（Tauri + React + Spring Boot）  
 > 落地仓库：`306-token`（与微信 iLink 共用同一套 Agent）  
-> 状态：**Phase B 实现中**（文字 + NDJSON 流式；后端 + 浏览器页）  
-> 实现计划：`docs/superpowers/plans/2026-08-01-desktop-agent-phase-b.md`
+> 状态：**Phase B 已落地**（浏览器流式聊天）；下一步 **Tauri 桌面窗口**  
+> Phase B 计划：`docs/superpowers/plans/2026-08-01-desktop-agent-phase-b.md`  
+> 桌面窗口设计：`docs/design/desktop-tauri-shell-design.md`
 
 ---
 
