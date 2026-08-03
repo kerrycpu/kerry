@@ -2,9 +2,12 @@
 
 > 来源：产品/方案说明（Tauri + React + Spring Boot）  
 > 落地仓库：`306-token`（与微信 iLink 共用同一套 Agent）  
-> 状态：**Phase B 已落地**（浏览器流式聊天）；下一步 **Tauri 桌面窗口**  
+> 状态：**Phase B 已落地**（浏览器/桌面 NDJSON；2026-08-03 起 LLM 走 SSE 真流式 delta）；**Tauri 桌面窗口已跑通**（dev + MSI 打包）；
+> **媒体/语音已补全**（图片/文件/语音输入/TTS，见 `docs/design/desktop-media-voice-design.md`）；
+> **悬浮球已落地**（置顶球 ↔ 展开聊天面板，见 `docs/design/desktop-floating-ball-design.md`）  
 > Phase B 计划：`docs/superpowers/plans/2026-08-01-desktop-agent-phase-b.md`  
-> 桌面窗口设计：`docs/design/desktop-tauri-shell-design.md`
+> 桌面窗口设计：`docs/design/desktop-tauri-shell-design.md`  
+> 悬浮球设计：`docs/design/desktop-floating-ball-design.md`
 
 ---
 
@@ -79,8 +82,9 @@ Spring Boot 提供桌面专用接口：
 
 桌面端调用 `/api/desktop/chat/stream`，后端边推理边返回：
 
-- `status`：当前阶段
-- `delta`：增量文本
+- `status`：当前阶段（`thinking` / 工具进度等；前端可并入「思考过程」面板）
+- `thinking`：模型推理增量（`reasoning_content` 等；需支持思考的模型，如 `deepseek-reasoner` 或开启 `llm.text.enable-thinking`）
+- `delta`：正文增量（前端打字机节流上屏）
 - `done`：最终结果
 - `error`：异常信息
 

@@ -5,9 +5,9 @@ package com.example.demo.desktop;
  *
  * <p>用于 {@code POST /api/desktop/chat/stream} 响应体，前端按行解析。</p>
  *
- * @param type    事件类型：{@code status} / {@code delta} / {@code done} / {@code error}
- * @param message 状态或错误说明（{@code status}、{@code error} 使用）
- * @param content 文字片段或完整回复（{@code delta}、{@code done} 使用）
+ * @param type    事件类型：{@code status} / {@code thinking} / {@code delta} / {@code done} / {@code error} / {@code image} / {@code file}
+ * @param message 状态或错误说明（{@code status}、{@code error} 使用）；附件文件名（{@code image}、{@code file} 使用）
+ * @param content 文字片段或完整回复（{@code thinking}、{@code delta}、{@code done} 使用）；附件 base64 数据（{@code image}、{@code file} 使用）
  */
 public record DesktopNdjson(String type, String message, String content) {
 
@@ -19,6 +19,16 @@ public record DesktopNdjson(String type, String message, String content) {
      */
     public static DesktopNdjson status(String message) {
         return new DesktopNdjson("status", message, null);
+    }
+
+    /**
+     * 模型思考/推理增量（如 {@code reasoning_content}）。
+     *
+     * @param content 本段思考文字
+     * @return NDJSON 事件
+     */
+    public static DesktopNdjson thinking(String content) {
+        return new DesktopNdjson("thinking", null, content);
     }
 
     /**
@@ -49,6 +59,28 @@ public record DesktopNdjson(String type, String message, String content) {
      */
     public static DesktopNdjson error(String message) {
         return new DesktopNdjson("error", message, null);
+    }
+
+    /**
+     * 图片附件事件。
+     *
+     * @param fileName 文件名
+     * @param base64   图片二进制 base64 编码
+     * @return NDJSON 事件
+     */
+    public static DesktopNdjson image(String fileName, String base64) {
+        return new DesktopNdjson("image", fileName, base64);
+    }
+
+    /**
+     * 文件附件事件。
+     *
+     * @param fileName 文件名
+     * @param base64   文件二进制 base64 编码
+     * @return NDJSON 事件
+     */
+    public static DesktopNdjson file(String fileName, String base64) {
+        return new DesktopNdjson("file", fileName, base64);
     }
 
     /**

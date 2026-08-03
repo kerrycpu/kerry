@@ -15,6 +15,13 @@ class DesktopNdjsonTest {
     }
 
     @Test
+    void thinking_line_contains_content() {
+        String line = DesktopNdjson.thinking("先分析需求").toLine();
+        assertTrue(line.contains("\"type\":\"thinking\""));
+        assertTrue(line.contains("\"content\":\"先分析需求\""));
+    }
+
+    @Test
     void delta_line_contains_content() {
         String line = DesktopNdjson.delta("你好").toLine();
         assertTrue(line.contains("\"type\":\"delta\""));
@@ -33,6 +40,22 @@ class DesktopNdjsonTest {
         String line = DesktopNdjson.error("服务不可用").toLine();
         assertTrue(line.contains("\"type\":\"error\""));
         assertTrue(line.contains("\"message\":\"服务不可用\""));
+    }
+
+    @Test
+    void image_line_contains_name_and_base64() {
+        String line = DesktopNdjson.image("a.png", "AQI=").toLine();
+        assertTrue(line.contains("\"type\":\"image\""));
+        assertTrue(line.contains("\"message\":\"a.png\""));
+        assertTrue(line.contains("\"content\":\"AQI=\""));
+    }
+
+    @Test
+    void file_line_contains_name_and_base64() {
+        String line = DesktopNdjson.file("b.txt", "CQgH").toLine();
+        assertTrue(line.contains("\"type\":\"file\""));
+        assertTrue(line.contains("\"message\":\"b.txt\""));
+        assertTrue(line.contains("\"content\":\"CQgH\""));
     }
 
     @Test

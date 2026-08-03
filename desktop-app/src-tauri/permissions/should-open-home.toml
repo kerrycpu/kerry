@@ -1,0 +1,4 @@
+[[permission]]
+identifier = "allow-should-open-home"
+description = "Allows the frontend to check whether --home / OPEN_HOME should open the home window."
+commands.allow = ["should_open_home"]

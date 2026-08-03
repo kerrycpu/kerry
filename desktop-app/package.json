@@ -9,6 +9,7 @@
     "preview": "vite preview",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
+    "tauri:dev:home": "node ./scripts/tauri-dev-home.mjs",
     "tauri:build": "tauri build"
   },
   "dependencies": {
