@@ -57,10 +57,21 @@ class Train12306DirectServiceTest {
     void returnsFormattedTickets() {
         when(stationRegistry.resolveCode("北京南")).thenReturn(Optional.of("VNP"));
         when(stationRegistry.resolveCode("上海虹桥")).thenReturn(Optional.of("AOH"));
+        String[] fields = new String[33];
+        java.util.Arrays.fill(fields, "");
+        fields[0] = "x";
+        fields[1] = "预订";
+        fields[2] = "id";
+        fields[3] = "G1";
+        fields[8] = "06:30";
+        fields[9] = "11:24";
+        fields[10] = "04:54";
+        fields[11] = "Y";
+        fields[30] = "有";
+        fields[31] = "有";
+        fields[32] = "有";
         when(apiClient.queryTicketRows("VNP", "AOH", "2026-07-24"))
-                .thenReturn(List.of(
-                        "x|预订|id|G1|VNP|AOH|VNP|AOH|06:30|11:24|04:54|Y"
-                                + "|||||||||||||||||有||有|有|"));
+                .thenReturn(List.of(String.join("|", fields)));
 
         var outcome = service.query("北京南", "上海虹桥", "2026-07-24", "G", 2);
 

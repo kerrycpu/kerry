@@ -292,7 +292,10 @@ public class SkillExecutor {
 
                     if (!success && step.importance() == StepImportance.REQUIRED) {
                         ctx.markAborted();
-                        String errMsg = "抱歉，「" + step.name() + "」执行失败，暂时无法完成规划。";
+                        String detail = result != null && !result.isBlank()
+                                ? result.replaceFirst("^错误：", "")
+                                : "暂时无法完成";
+                        String errMsg = "抱歉，「" + step.name() + "」未成功：" + detail;
                         ctx.sender().sendText(ctx.userId(), errMsg);
                         return true;
                     }

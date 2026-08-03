@@ -71,6 +71,21 @@ class DidiIntentTest {
     }
 
     @Test
+    void abortPendingRide_coversResumeCancelPhrases() {
+        assertTrue(DidiIntent.isAbortPendingRide("取消"));
+        assertTrue(DidiIntent.isAbortPendingRide("也取消"));
+        assertTrue(DidiIntent.isAbortPendingRide("选车取消"));
+        assertTrue(DidiIntent.isAbortPendingRide("取消选车"));
+        assertTrue(DidiIntent.isAbortPendingRide("取消吧"));
+        assertTrue(DidiIntent.isCancelMessage("也取消"));
+        assertTrue(DidiIntent.isCancelMessage("选车取消"));
+        assertFalse(DidiIntent.isAbortPendingRide("取消订单"));
+        assertFalse(DidiIntent.isAbortPendingRide("快车"));
+        assertEquals(DidiIntent.LocationConfirmKind.ABORT,
+                DidiIntent.classifyLocationConfirm("也取消"));
+    }
+
+    @Test
     void shouldHandle_waitingCarType() {
         assertTrue(DidiIntent.shouldHandle("随便说啥", DidiRideSession.State.WAITING_CAR_TYPE));
         assertTrue(DidiIntent.isActiveFlowReply("确认", DidiRideSession.State.WAITING_LOCATION_CONFIRM));

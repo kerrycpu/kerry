@@ -49,7 +49,8 @@ class SkillInvokeServiceSsoTest {
                 didiSkillExecutor,
                 travelSkillExecutor,
                 mock(McDonaldsSessionStore.class),
-                didiSessionStore);
+                didiSessionStore,
+                mock(com.example.demo.agent.skill.travel.TravelTaskStore.class));
     }
 
     @Test

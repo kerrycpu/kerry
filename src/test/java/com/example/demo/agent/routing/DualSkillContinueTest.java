@@ -58,7 +58,11 @@ class DualSkillContinueTest {
                 mcdSessionStore, mcdSkillExecutor, mcdBindingStore, contextMemory);
         DidiRouteContributor didi = new DidiRouteContributor(
                 didiSessionStore, didiSkillExecutor, contextMemory);
-        TravelRouteContributor travel = new TravelRouteContributor(skillExecutor);
+        TravelRouteContributor travel = new TravelRouteContributor(
+                skillExecutor,
+                mock(com.example.demo.agent.skill.travel.TravelTaskStore.class),
+                mock(com.example.demo.agent.skill.travel.TravelCapabilityExecutor.class),
+                true);
 
         router = new AgentMessageRouter(llmClient, new ObjectMapper(), List.of(mcd, travel, didi));
         routerDidiFirst = new AgentMessageRouter(llmClient, new ObjectMapper(), List.of(didi, mcd, travel));

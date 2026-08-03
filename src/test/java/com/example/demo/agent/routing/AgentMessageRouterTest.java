@@ -57,7 +57,11 @@ class AgentMessageRouterTest {
 
         DidiRouteContributor didiContributor = new DidiRouteContributor(
                 didiSessionStore, didiSkillExecutor, contextMemory);
-        TravelRouteContributor travelContributor = new TravelRouteContributor(skillExecutor);
+        TravelRouteContributor travelContributor = new TravelRouteContributor(
+                skillExecutor,
+                mock(com.example.demo.agent.skill.travel.TravelTaskStore.class),
+                mock(com.example.demo.agent.skill.travel.TravelCapabilityExecutor.class),
+                true);
         McDonaldsRouteContributor mcdContributor = new McDonaldsRouteContributor(
                 mcdSessionStore, mcdSkillExecutor, mcdBindingStore, contextMemory);
 

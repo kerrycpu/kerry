@@ -1,7 +1,8 @@
 # Claw 多 Agent 平台方向（通俗版）
 
-> 状态：**方向已讨论，分阶段落地**（2026-08-03）  
-> 关联：`claw-ux-routing-issues-2026-08-03.md`、`travel-skill-v3-modes-design.md`、`skill-session-ownership-design.md`、`架构规范.md`
+> 状态：**部分被替代**（2026-08-03）  
+> **抽象修正**：见 `docs/design/agent-capability-workflow-design.md`（Skill≠固定流程；Capability / Workflow / Agent 分层）。  
+> 本文仍描述「总管 + 部门」方向与落地节奏；其中「旅游继续当重型 Skill 流水线」的表述以新文档为准。
 
 ---
 

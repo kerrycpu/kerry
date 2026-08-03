@@ -20,6 +20,7 @@ import com.example.demo.agent.skill.SkillExecutor;
 import com.example.demo.agent.skill.didi.DidiRideSessionStore;
 import com.example.demo.agent.skill.didi.DidiSkillExecutor;
 import com.example.demo.agent.skill.mcdonalds.McDonaldsSessionStore;
+import com.example.demo.agent.skill.travel.TravelTaskStore;
 import com.example.demo.agent.trace.AgentTraceRecorder;
 import com.github.wechat.ilink.sdk.ILinkClient;
 import com.github.wechat.ilink.sdk.core.model.WeixinMessage;
@@ -64,6 +65,7 @@ public class AgentDispatcher {
     private final AgentSuspendStack suspendStack;
     private final ContextMemory contextMemory;
     private final MemoryService memoryService;
+    private final TravelTaskStore travelTaskStore;
 
     public AgentDispatcher(MessageExtractor messageExtractor,
                            List<MessageHandler> handlers,
@@ -78,7 +80,8 @@ public class AgentDispatcher {
                            McDonaldsBindOtpStore mcdBindOtpStore,
                            AgentSuspendStack suspendStack,
                            ContextMemory contextMemory,
-                           MemoryService memoryService) {
+                           MemoryService memoryService,
+                           TravelTaskStore travelTaskStore) {
         this.messageExtractor = messageExtractor;
         this.handlers = handlers;
         this.traceRecorder = traceRecorder;
@@ -93,6 +96,7 @@ public class AgentDispatcher {
         this.suspendStack = suspendStack;
         this.contextMemory = contextMemory;
         this.memoryService = memoryService;
+        this.travelTaskStore = travelTaskStore;
     }
 
     /**
@@ -291,6 +295,7 @@ public class AgentDispatcher {
         RouteDecision safe = AgentMessageRouter.sanitizeClearFlags(decision);
         if (safe.clearTravelPending()) {
             skillExecutor.clearPending(userId);
+            travelTaskStore.clear(userId);
             log.info("已清除旅游 Skill pending userId={}", userId);
         }
         if (safe.clearDidiSession()) {

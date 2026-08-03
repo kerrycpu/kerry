@@ -9,6 +9,7 @@ import com.example.demo.agent.memory.McDonaldsUserBindingStore;
 import com.example.demo.agent.skill.SkillExecutor;
 import com.example.demo.agent.skill.didi.DidiRideSessionStore;
 import com.example.demo.agent.skill.mcdonalds.McDonaldsSessionStore;
+import com.example.demo.agent.skill.travel.TravelTaskStore;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
@@ -28,6 +29,7 @@ public class MemoryClearHandler implements MessageHandler {
     private final McDonaldsSessionStore mcdSessionStore;
     private final McDonaldsUserBindingStore mcdBindingStore;
     private final McDonaldsBindOtpStore mcdBindOtpStore;
+    private final TravelTaskStore travelTaskStore;
 
     /**
      * @param memoryService         记忆门面
@@ -37,13 +39,15 @@ public class MemoryClearHandler implements MessageHandler {
      * @param mcdSessionStore       麦当劳 Skill 会话
      * @param mcdBindingStore       麦当劳账号绑定
      * @param mcdBindOtpStore       麦当劳绑定 OTP
+     * @param travelTaskStore       Travel Capability 任务
      */
     public MemoryClearHandler(MemoryService memoryService, ContextMemory contextMemory,
                             DidiRideSessionStore didiRideSessionStore,
                             SkillExecutor skillExecutor,
                             McDonaldsSessionStore mcdSessionStore,
                             McDonaldsUserBindingStore mcdBindingStore,
-                            McDonaldsBindOtpStore mcdBindOtpStore) {
+                            McDonaldsBindOtpStore mcdBindOtpStore,
+                            TravelTaskStore travelTaskStore) {
         this.memoryService = memoryService;
         this.contextMemory = contextMemory;
         this.didiRideSessionStore = didiRideSessionStore;
@@ -51,6 +55,7 @@ public class MemoryClearHandler implements MessageHandler {
         this.mcdSessionStore = mcdSessionStore;
         this.mcdBindingStore = mcdBindingStore;
         this.mcdBindOtpStore = mcdBindOtpStore;
+        this.travelTaskStore = travelTaskStore;
     }
 
     @Override
@@ -75,6 +80,7 @@ public class MemoryClearHandler implements MessageHandler {
         contextMemory.clearMcDonaldsOrders(userId);
         didiRideSessionStore.clear(userId);
         skillExecutor.clearPending(userId);
+        travelTaskStore.clear(userId);
         mcdSessionStore.clear(userId);
         mcdBindingStore.clear(userId);
         mcdBindOtpStore.clearByUserId(userId);

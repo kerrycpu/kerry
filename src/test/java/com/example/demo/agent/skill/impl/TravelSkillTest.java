@@ -17,4 +17,11 @@ class TravelSkillTest {
         assertTrue(TravelSkill.parseCapabilities("攻略和天气").contains("guide"));
         assertTrue(TravelSkill.parseCapabilities("攻略和天气").contains("weather"));
     }
+
+    @Test
+    void resolveCapabilities_readsStoredCsvNotMenuParser() {
+        assertEquals(Set.of("ticket"), TravelSkill.resolveCapabilities("ticket"));
+        assertEquals(Set.of("ticket", "weather"), TravelSkill.resolveCapabilities("ticket,weather"));
+        assertEquals(Set.of("ticket"), TravelSkill.resolveCapabilities("3"));
+    }
 }

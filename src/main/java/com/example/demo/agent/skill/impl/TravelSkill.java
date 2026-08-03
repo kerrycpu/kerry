@@ -148,7 +148,7 @@ public class TravelSkill implements Skill {
     public List<SkillStep> steps(SkillContext ctx) {
         List<SkillStep> steps = new ArrayList<>();
         boolean hasDest = !ctx.slot("destination").isBlank();
-        Set<String> caps = parseCapabilities(ctx.slot("capabilities"));
+        Set<String> caps = resolveCapabilities(ctx.slot("capabilities"));
         if (caps.isEmpty()) {
             // 未选菜单时：GUIDE 默认攻略；否则全套
             TravelIntent.Mode mode = TravelIntent.detectMode(ctx.userMessage());
@@ -161,6 +161,7 @@ public class TravelSkill implements Skill {
             }
         }
         boolean all = caps.contains("all");
+        boolean ticketOnly = !all && caps.size() == 1 && caps.contains("ticket");
 
         if (!hasDest && (all || caps.contains("recommend"))) {
             steps.add(new SkillStep("目的地推荐", "llm",
@@ -171,7 +172,7 @@ public class TravelSkill implements Skill {
         if (all || caps.contains("ticket")) {
             steps.add(new SkillStep("查车票", "train_ticket",
                     "{\"from\":\"{train_from}\",\"to\":\"{train_to}\",\"date\":\"{slots.date}\",\"train_type\":\"GD\",\"limit\":8}",
-                    StepImportance.OPTIONAL));
+                    ticketOnly ? StepImportance.REQUIRED : StepImportance.OPTIONAL));
         }
         if (all || caps.contains("guide")) {
             String dest = hasDest ? "{slots.destination}" : "旅游";
@@ -213,7 +214,7 @@ public class TravelSkill implements Skill {
      * @param message 用户消息
      * @return 能力集合；无法识别时为空
      */
-    static Set<String> parseCapabilities(String message) {
+    public static Set<String> parseCapabilities(String message) {
         if (message == null || message.isBlank()) {
             return Set.of();
         }
@@ -243,6 +244,34 @@ public class TravelSkill implements Skill {
             }
         }
         return caps;
+    }
+
+    /**
+     * 从槽位还原能力集（支持已写入的 csv：ticket,weather）。
+     *
+     * <p>不可对 csv 再走 {@link #parseCapabilities}：后者只认「3/车票」等口语，
+     * 会把 {@code ticket} 判空并错误回退为全套步骤。</p>
+     *
+     * @param slotValue capabilities 槽位值
+     * @return 能力集合
+     */
+    public static Set<String> resolveCapabilities(String slotValue) {
+        if (slotValue == null || slotValue.isBlank()) {
+            return Set.of();
+        }
+        Set<String> known = Set.of(
+                "all", "ticket", "guide", "weather", "poi", "hotel", "food", "route", "recommend");
+        Set<String> fromCsv = new LinkedHashSet<>();
+        for (String part : slotValue.split("[,，\\s]+")) {
+            String token = part.trim().toLowerCase(Locale.ROOT);
+            if (known.contains(token)) {
+                fromCsv.add(token);
+            }
+        }
+        if (!fromCsv.isEmpty()) {
+            return fromCsv;
+        }
+        return parseCapabilities(slotValue);
     }
 
     private static boolean needsOrigin(String capabilitiesCsv) {
@@ -282,7 +311,10 @@ public class TravelSkill implements Skill {
         for (SkillContext.StepResult r : ctx.stepResults()) {
             sb.append("\n【").append(r.stepName()).append("】");
             if (!r.success()) {
-                sb.append("（未获取到）\n");
+                sb.append("（失败）\n");
+                if (r.output() != null && !r.output().isBlank()) {
+                    sb.append(r.output()).append("\n");
+                }
             } else {
                 sb.append("\n").append(r.output()).append("\n");
             }
@@ -291,7 +323,9 @@ public class TravelSkill implements Skill {
         if (hasRecommendation && !hasDest) {
             sb.append("\n请列出推荐目的地，请用户选一个。\n");
         } else {
-            sb.append("\n按用户需要的服务组织回复，总字数≤400，未查到的写「暂未查到」。\n");
+            sb.append("\n按用户需要的服务组织回复，总字数≤400。"
+                    + "若车票步骤失败，须原样说明失败原因（如未开售/接口不可用），"
+                    + "禁止改写成「暂未查到车票」这类含糊话。\n");
         }
         return sb.toString();
     }

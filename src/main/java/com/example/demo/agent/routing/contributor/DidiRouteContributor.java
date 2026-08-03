@@ -107,7 +107,7 @@ public class DidiRouteContributor implements SkillRouteContributor {
             case WAITING_CAR_TYPE, ESTIMATE_LIMITED -> List.of(new SkillStepCard(
                     "didi", state.name(),
                     "选择车型，或取消本次叫车，或改点；追问车型也可",
-                    List.of("快车", "特惠快车", "专车", "取消叫车", "没有车型吗"),
+                    List.of("快车", "特惠快车", "专车", "取消叫车", "也取消", "选车取消", "没有车型吗"),
                     List.of("取消（若同时有麦当劳点餐进行中，优先处理点餐取消）", "点个汉堡", "外送"),
                     List.of("select_car", "abort", "correct_route", "meta")));
             case WAITING_ORDER_CONFIRM -> List.of(new SkillStepCard(

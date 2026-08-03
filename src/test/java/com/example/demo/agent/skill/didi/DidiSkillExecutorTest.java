@@ -286,6 +286,28 @@ class DidiSkillExecutorTest {
     }
 
     @Test
+    void waitingCarType_alsoCancel_abortsInsteadOfReprompt() throws IOException {
+        store.save("u1", sessionWaitingCarType());
+
+        assertTrue(executor.handleActiveSession("u1", "也取消", sender));
+
+        assertEquals(DidiRideSession.State.DONE, store.get("u1").orElseThrow().state());
+        verify(client).sendText(eq("u1"), contains("已取消本次打车"));
+        verify(client, never()).sendText(eq("u1"), contains("请选择车型"));
+    }
+
+    @Test
+    void waitingCarType_selectCarCancel_abortsInsteadOfReprompt() throws IOException {
+        store.save("u1", sessionWaitingCarType());
+
+        assertTrue(executor.handleActiveSession("u1", "选车取消", sender));
+
+        assertEquals(DidiRideSession.State.DONE, store.get("u1").orElseThrow().state());
+        verify(client).sendText(eq("u1"), contains("已取消本次打车"));
+        verify(client, never()).sendText(eq("u1"), contains("请选择车型"));
+    }
+
+    @Test
     void cancelFlow_viaRoutedAndActiveSession() throws IOException {
         when(contextMemory.listDidiOrders("u1")).thenReturn(java.util.List.of(
                 new DidiOrderRecord("sq0HXKnOp7G8RV", "南京南", "南京中山陵", "豪华车", "已下单")));

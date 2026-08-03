@@ -240,6 +240,8 @@ public final class DidiIntent {
     /**
      * 是否放弃本次补槽/待下单叫车（非取消已有订单）。
      *
+     * <p>覆盖恢复挂起后口语：也取消、选车取消等；含「订单」的取消留给查单/消单流程。</p>
+     *
      * @param message 用户消息
      * @return true 表示放弃当前打车流程
      */
@@ -248,9 +250,22 @@ public final class DidiIntent {
             return false;
         }
         String t = message.trim();
-        return t.contains("取消叫车") || t.contains("取消打车") || t.contains("取消交车")
+        if (containsMcdBrand(t)) {
+            return false;
+        }
+        // 取消已有订单：交给 CANCEL，不当作放弃待下单
+        if (t.contains("订单") || t.contains("支付")) {
+            return false;
+        }
+        if (t.contains("取消叫车") || t.contains("取消打车") || t.contains("取消交车")
                 || t.contains("不打了") || t.contains("不叫了") || t.contains("不要叫")
-                || t.equals("算了") || t.equals("不用了") || t.equals("取消");
+                || t.equals("算了") || t.equals("不用了") || t.equals("不要了")
+                || t.equals("取消") || t.equals("也取消") || t.equals("取消吧")
+                || t.equals("选车取消") || t.equals("取消选车")) {
+            return true;
+        }
+        // 泛化：含「取消」的短口语（如「给我取消」「先取消」）
+        return t.contains("取消");
     }
 
     /**
@@ -501,16 +516,19 @@ public final class DidiIntent {
     }
 
     /**
-     * 是否为取消打车/订单类口语（供 WAITING_CAR_TYPE 等分支使用）。
+     * 是否为取消打车/放弃待下单/取消已有订单类口语（供 WAITING_CAR_TYPE 等分支使用）。
+     *
+     * <p>合并 {@link #isCancelIntent} 与 {@link #isAbortPendingRide}，避免选车态只认「取消叫车」。</p>
      *
      * @param message 用户消息
-     * @return true 表示用户想取消
+     * @return true 表示用户想取消或放弃本次叫车
      */
     public static boolean isCancelMessage(String message) {
         if (message == null || message.isBlank()) {
             return false;
         }
-        return isCancelIntent(message.trim());
+        String trimmed = message.trim();
+        return isCancelIntent(trimmed) || isAbortPendingRide(trimmed);
     }
 
     /**

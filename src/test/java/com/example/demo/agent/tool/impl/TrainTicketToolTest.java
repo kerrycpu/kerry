@@ -29,7 +29,7 @@ class TrainTicketToolTest {
 
     @Test
     void execute_formatsSuccessResult() {
-        when(trainQueryService.query("北京南", "上海虹桥", "2026-07-24", "G", 5))
+        when(trainQueryService.query("北京南", "上海虹桥", "2026-07-24", "G", 8))
                 .thenReturn(TrainQueryOutcome.success("G1 有票"));
 
         String result = tool.execute("""
@@ -37,5 +37,17 @@ class TrainTicketToolTest {
 
         assertTrue(result.contains("北京南 → 上海虹桥"));
         assertTrue(result.contains("G1 有票"));
+    }
+
+    @Test
+    void execute_defaultsToGdFilterAndLimit8() {
+        when(trainQueryService.query("南京", "上海", "2026-08-04", "GD", 8))
+                .thenReturn(TrainQueryOutcome.success("G7001 二等:有"));
+
+        String result = tool.execute("""
+                {"from":"南京","to":"上海","date":"2026-08-04"}""");
+
+        assertTrue(result.contains("G7001"));
+        verify(trainQueryService).query("南京", "上海", "2026-08-04", "GD", 8);
     }
 }

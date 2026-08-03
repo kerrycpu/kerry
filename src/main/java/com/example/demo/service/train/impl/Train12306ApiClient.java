@@ -21,6 +21,8 @@ import java.util.List;
 
 /**
  * 12306 余票 HTTP 客户端：init 取 Cookie，轮换 queryG/O/Z/A 查询。
+ *
+ * <p>区分「业务失败（未开售等）」与「接口全挂」；业务失败直接抛出 12306 原文提示。</p>
  */
 @Slf4j
 @Component
@@ -63,22 +65,32 @@ public class Train12306ApiClient {
     public List<String> queryTicketRows(String fromCode, String toCode, String date) {
         long started = System.nanoTime();
         String cookie = fetchSessionCookie();
+        String lastBusinessError = null;
         for (String endpoint : QUERY_ENDPOINTS) {
             try {
-                List<String> rows = queryWithEndpoint(endpoint, fromCode, toCode, date, cookie);
-                if (rows != null) {
+                EndpointResult attempt = queryWithEndpoint(endpoint, fromCode, toCode, date, cookie);
+                if (attempt.rows() != null) {
                     log.info("LATENCY stage=train_api trainApiMs={} endpoint={} rows={}",
-                            (System.nanoTime() - started) / 1_000_000, endpoint, rows.size());
-                    return rows;
+                            (System.nanoTime() - started) / 1_000_000, endpoint, attempt.rows().size());
+                    return attempt.rows();
+                }
+                if (attempt.businessError() != null && !attempt.businessError().isBlank()) {
+                    lastBusinessError = attempt.businessError();
+                    log.warn("12306 {} 业务失败: {}", endpoint, lastBusinessError);
+                    // 未开售等业务错误无需轮换端点
+                    break;
                 }
             } catch (Exception e) {
-                log.debug("12306 {} 查询失败: {}", endpoint, e.getMessage());
+                log.warn("12306 {} 查询异常: {}", endpoint, e.getMessage());
             }
+        }
+        if (lastBusinessError != null && !lastBusinessError.isBlank()) {
+            throw new Train12306ApiException(normalizeBusinessMessage(lastBusinessError, date));
         }
         throw new Train12306ApiException("12306 余票接口暂时不可用，请稍后再试");
     }
 
-    private List<String> queryWithEndpoint(
+    private EndpointResult queryWithEndpoint(
             String endpoint, String fromCode, String toCode, String date, String cookie) {
         URI uri = UriComponentsBuilder
                 .fromUriString(API_BASE + "/otn/leftTicket/" + endpoint)
@@ -96,20 +108,76 @@ public class Train12306ApiClient {
         ResponseEntity<String> response = restTemplate.exchange(
                 uri, HttpMethod.GET, new HttpEntity<>(headers), String.class);
         if (!response.getStatusCode().is2xxSuccessful() || response.getBody() == null) {
-            return null;
+            log.warn("12306 {} HTTP 异常 status={}", endpoint, response.getStatusCode());
+            return EndpointResult.miss();
         }
 
-        JsonNode root = objectMapper.readTree(response.getBody());
-        if (root.path("httpstatus").asInt(-1) != 200) {
-            return null;
+        String body = response.getBody().trim();
+        if (body.startsWith("<") || body.startsWith("<!")) {
+            log.warn("12306 {} 返回 HTML 而非 JSON（可能被拦或会话失效）", endpoint);
+            return EndpointResult.miss();
         }
-        JsonNode result = root.path("data").path("result");
+
+        JsonNode root = objectMapper.readTree(body);
+        int httpStatus = root.path("httpstatus").asInt(-1);
+        if (httpStatus != 200) {
+            log.warn("12306 {} httpstatus={}", endpoint, httpStatus);
+            return EndpointResult.miss();
+        }
+
+        String messages = joinMessages(root.path("messages"));
+        boolean okFlag = !root.path("status").isBoolean() || root.path("status").asBoolean(true);
+        JsonNode data = root.path("data");
+        JsonNode result = data.path("result");
+
+        if (!okFlag || data.isMissingNode() || data.isNull()) {
+            String hint = !messages.isBlank() ? messages : "查询失败（可能未开售或日期无效）";
+            return EndpointResult.business(hint);
+        }
         if (!result.isArray()) {
-            return List.of();
+            if (!messages.isBlank()) {
+                return EndpointResult.business(messages);
+            }
+            return EndpointResult.ok(List.of());
         }
         List<String> rows = new ArrayList<>();
         result.forEach(node -> rows.add(node.asText("")));
-        return rows;
+        if (rows.isEmpty() && !messages.isBlank()) {
+            return EndpointResult.business(messages);
+        }
+        return EndpointResult.ok(rows);
+    }
+
+    private static String joinMessages(JsonNode messages) {
+        if (messages == null || messages.isMissingNode() || messages.isNull()) {
+            return "";
+        }
+        if (messages.isTextual()) {
+            return messages.asText("").trim();
+        }
+        if (messages.isArray()) {
+            List<String> parts = new ArrayList<>();
+            messages.forEach(n -> {
+                String t = n.asText("").trim();
+                if (!t.isBlank()) {
+                    parts.add(t);
+                }
+            });
+            return String.join("；", parts);
+        }
+        return "";
+    }
+
+    private static String normalizeBusinessMessage(String raw, String date) {
+        String msg = raw == null ? "" : raw.trim();
+        if (msg.contains("未开售") || msg.contains("起售") || msg.contains("预售")
+                || msg.contains("没有符合条件") || msg.contains("停运")) {
+            return msg;
+        }
+        if (msg.isBlank()) {
+            return "日期 " + date + " 暂无法查询余票（可能尚未开售，12306 普通票通常提前约 15 天）";
+        }
+        return msg + "（日期 " + date + "；若距出发较远，可能尚未开售）";
     }
 
     private String fetchSessionCookie() {
@@ -136,6 +204,20 @@ public class Train12306ApiClient {
         factory.setConnectTimeout((int) connectTimeout.toMillis());
         factory.setReadTimeout((int) readTimeout.toMillis());
         return new RestTemplate(factory);
+    }
+
+    private record EndpointResult(List<String> rows, String businessError) {
+        static EndpointResult ok(List<String> rows) {
+            return new EndpointResult(rows, null);
+        }
+
+        static EndpointResult miss() {
+            return new EndpointResult(null, null);
+        }
+
+        static EndpointResult business(String message) {
+            return new EndpointResult(null, message);
+        }
     }
 
     /**
