@@ -97,6 +97,9 @@ public interface SkillRouteContributor {
         private String recentMcdOrderStatus = "";
         private String recentDidiOrderId = "";
         private String recentDidiOrderStatus = "";
+        private boolean culturePending;
+        private String culturePendingState = "";
+        private String culturePendingQuestion = "";
 
         /**
          * @param userId 用户 ID
@@ -132,6 +135,17 @@ public interface SkillRouteContributor {
             this.travelPending = pending;
             this.travelPendingState = state == null ? "" : state;
             this.travelPendingQuestion = supplementQuestion == null ? "" : supplementQuestion;
+        }
+
+        /**
+         * @param pending            是否有非遗 Culture pending
+         * @param state              Culture 状态
+         * @param supplementQuestion Culture 追问
+         */
+        public void culturePending(boolean pending, String state, String supplementQuestion) {
+            this.culturePending = pending;
+            this.culturePendingState = state == null ? "" : state;
+            this.culturePendingQuestion = supplementQuestion == null ? "" : supplementQuestion;
         }
 
         /**
@@ -176,7 +190,10 @@ public interface SkillRouteContributor {
                     recentMcdOrderId,
                     recentMcdOrderStatus,
                     recentDidiOrderId,
-                    recentDidiOrderStatus);
+                    recentDidiOrderStatus,
+                    culturePending,
+                    culturePendingState,
+                    culturePendingQuestion);
         }
     }
 }

@@ -20,7 +20,8 @@ class SkillSessionOwnershipTest {
     void hasActiveSkillSession_excludesDidiDone() {
         RouteContext ctx = new RouteContext(
                 "u1", "DONE", "A", "B", "杭州",
-                false, "", "", RouteContext.MCD_IDLE, "", "", "", "");
+                false, "", "", RouteContext.MCD_IDLE, "", "", "", "",
+                false, "", "");
         assertFalse(SkillSessionOwnership.hasActiveSkillSession(ctx));
     }
 

@@ -213,6 +213,7 @@ Master Agent（现：Dispatcher + MessageRouter + 会话 TaskContext）
 | **B2** | 滴滴/麦当劳：入口/退出契约测试加固；只读不进 Workflow | 优惠查询不进点餐；取消归属正确 |
 | **B3** | 命名清理（Skill→Capability/Workflow）、Domain 壳 | 文档与代码对齐 |
 | **B4** | 可选：真正的 Domain Agent 进程/模块 | 平台化 |
+| **B5** | Culture Domain（见 `culture-agent-design.md`，一期讲解+识图） | 非遗问答与识图讲解 |
 
 ---
 

@@ -21,6 +21,7 @@ import com.example.demo.agent.skill.didi.DidiRideSessionStore;
 import com.example.demo.agent.skill.didi.DidiSkillExecutor;
 import com.example.demo.agent.skill.mcdonalds.McDonaldsSessionStore;
 import com.example.demo.agent.skill.travel.TravelTaskStore;
+import com.example.demo.agent.skill.culture.CultureTaskStore;
 import com.example.demo.agent.trace.AgentTraceRecorder;
 import com.github.wechat.ilink.sdk.ILinkClient;
 import com.github.wechat.ilink.sdk.core.model.WeixinMessage;
@@ -66,6 +67,7 @@ public class AgentDispatcher {
     private final ContextMemory contextMemory;
     private final MemoryService memoryService;
     private final TravelTaskStore travelTaskStore;
+    private final CultureTaskStore cultureTaskStore;
 
     public AgentDispatcher(MessageExtractor messageExtractor,
                            List<MessageHandler> handlers,
@@ -81,7 +83,8 @@ public class AgentDispatcher {
                            AgentSuspendStack suspendStack,
                            ContextMemory contextMemory,
                            MemoryService memoryService,
-                           TravelTaskStore travelTaskStore) {
+                           TravelTaskStore travelTaskStore,
+                           CultureTaskStore cultureTaskStore) {
         this.messageExtractor = messageExtractor;
         this.handlers = handlers;
         this.traceRecorder = traceRecorder;
@@ -97,6 +100,7 @@ public class AgentDispatcher {
         this.contextMemory = contextMemory;
         this.memoryService = memoryService;
         this.travelTaskStore = travelTaskStore;
+        this.cultureTaskStore = cultureTaskStore;
     }
 
     /**
@@ -308,6 +312,12 @@ public class AgentDispatcher {
             mcdSessionStore.clear(userId);
             log.info("已清除麦当劳 Skill 会话 userId={}", userId);
         }
+        // 新开出行/打车/点餐时结束非遗探索任务，避免串台
+        if (safe.route() == AgentRoute.TRAVEL
+                || safe.route() == AgentRoute.DIDI
+                || safe.route() == AgentRoute.MCDONALDS) {
+            cultureTaskStore.clear(userId);
+        }
     }
 
     /**
@@ -386,6 +396,7 @@ public class AgentDispatcher {
                     case MCDONALDS, CONTINUE_MCDONALDS -> "mcd-skill";
                     case DIDI, CONTINUE_DIDI -> "didi-skill";
                     case TRAVEL, CONTINUE_TRAVEL -> "skill";
+                    case CULTURE, CONTINUE_CULTURE -> "culture-skill";
                     default -> "skill-route";
                 };
                 traceRecorder.mark(mark);
@@ -401,6 +412,7 @@ public class AgentDispatcher {
             case MCDONALDS, CONTINUE_MCDONALDS -> "麦当劳";
             case DIDI, CONTINUE_DIDI -> "滴滴打车";
             case TRAVEL, CONTINUE_TRAVEL -> "出行规划";
+            case CULTURE, CONTINUE_CULTURE -> "非遗文化";
             default -> "Skill";
         };
     }

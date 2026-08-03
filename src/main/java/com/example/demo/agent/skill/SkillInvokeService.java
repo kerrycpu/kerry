@@ -16,6 +16,7 @@ import com.example.demo.agent.skill.mcdonalds.McDonaldsSession;
 import com.example.demo.agent.skill.mcdonalds.McDonaldsSessionStore;
 import com.example.demo.agent.skill.mcdonalds.McDonaldsSkillExecutor;
 import com.example.demo.agent.skill.travel.TravelTaskStore;
+import com.example.demo.agent.skill.culture.CultureTaskStore;
 import com.github.wechat.ilink.sdk.ILinkClient;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -42,6 +43,7 @@ public class SkillInvokeService {
     private final McDonaldsSessionStore mcdSessionStore;
     private final DidiRideSessionStore didiSessionStore;
     private final TravelTaskStore travelTaskStore;
+    private final CultureTaskStore cultureTaskStore;
 
     /**
      * @param contextMemory       会话暂存（含 iLink 客户端绑定）
@@ -52,6 +54,7 @@ public class SkillInvokeService {
      * @param mcdSessionStore     麦当劳会话
      * @param didiSessionStore    滴滴会话
      * @param travelTaskStore     Travel Capability 任务
+     * @param cultureTaskStore    Culture Capability 任务
      */
     public SkillInvokeService(ContextMemory contextMemory,
                               MemoryService memoryService,
@@ -60,7 +63,8 @@ public class SkillInvokeService {
                               SkillExecutor travelSkillExecutor,
                               McDonaldsSessionStore mcdSessionStore,
                               DidiRideSessionStore didiSessionStore,
-                              TravelTaskStore travelTaskStore) {
+                              TravelTaskStore travelTaskStore,
+                              CultureTaskStore cultureTaskStore) {
         this.contextMemory = contextMemory;
         this.memoryService = memoryService;
         this.mcdSkillExecutor = mcdSkillExecutor;
@@ -69,6 +73,7 @@ public class SkillInvokeService {
         this.mcdSessionStore = mcdSessionStore;
         this.didiSessionStore = didiSessionStore;
         this.travelTaskStore = travelTaskStore;
+        this.cultureTaskStore = cultureTaskStore;
     }
 
     /**
@@ -203,7 +208,8 @@ public class SkillInvokeService {
                 .orElse(false);
         boolean travelPending = travelSkillExecutor.getPendingSnapshot(userId).isPresent()
                 || travelTaskStore.hasActive(userId);
-        return mcdActive || didiActive || travelPending;
+        boolean culturePending = cultureTaskStore.hasActive(userId);
+        return mcdActive || didiActive || travelPending || culturePending;
     }
 
     /**
@@ -223,6 +229,7 @@ public class SkillInvokeService {
                     .orElse(false);
             case "travel" -> travelSkillExecutor.getPendingSnapshot(userId).isPresent()
                     || travelTaskStore.hasActive(userId);
+            case "culture" -> cultureTaskStore.hasActive(userId);
             default -> false;
         };
     }

@@ -16,6 +16,9 @@ package com.example.demo.agent.routing;
  * @param recentMcdOrderStatus   最近麦当劳订单状态
  * @param recentDidiOrderId      本 session 最近可取消滴滴订单号
  * @param recentDidiOrderStatus  最近滴滴订单状态
+ * @param culturePending         非遗 Culture 是否有进行中任务
+ * @param culturePendingState    Culture pending 状态
+ * @param culturePendingQuestion Culture 上轮追问
  */
 public record RouteContext(
         String userId,
@@ -30,7 +33,10 @@ public record RouteContext(
         String recentMcdOrderId,
         String recentMcdOrderStatus,
         String recentDidiOrderId,
-        String recentDidiOrderStatus) {
+        String recentDidiOrderStatus,
+        boolean culturePending,
+        String culturePendingState,
+        String culturePendingQuestion) {
 
     /** 无麦当劳会话时的默认状态名。 */
     public static final String MCD_IDLE = "IDLE";
@@ -42,7 +48,9 @@ public record RouteContext(
      * @return 默认上下文
      */
     public static RouteContext empty(String userId) {
-        return new RouteContext(userId, "IDLE", "", "", "", false, "", "", MCD_IDLE, "", "", "", "");
+        return new RouteContext(
+                userId, "IDLE", "", "", "", false, "", "", MCD_IDLE, "", "", "", "",
+                false, "", "");
     }
 
     /**

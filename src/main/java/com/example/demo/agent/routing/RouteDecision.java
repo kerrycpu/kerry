@@ -142,6 +142,24 @@ public record RouteDecision(
     }
 
     /**
+     * 进入非遗 Culture。
+     *
+     * @return 路由决策
+     */
+    public static RouteDecision culture() {
+        return new RouteDecision(AgentRoute.CULTURE, false, false, false, null, null, "", "", "", "");
+    }
+
+    /**
+     * 继续非遗 Culture 多轮。
+     *
+     * @return 路由决策
+     */
+    public static RouteDecision continueCulture() {
+        return new RouteDecision(AgentRoute.CONTINUE_CULTURE, false, false, false, null, null, "", "", "", "");
+    }
+
+    /**
      * 是否进入任一 Skill 链路（含继续多轮）。
      *
      * @return 非 CHAT 时 true

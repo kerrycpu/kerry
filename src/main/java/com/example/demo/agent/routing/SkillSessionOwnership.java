@@ -61,7 +61,7 @@ public final class SkillSessionOwnership {
         if (ctx == null) {
             return false;
         }
-        if (ctx.travelPending()) {
+        if (ctx.travelPending() || ctx.culturePending()) {
             return true;
         }
         return isDidiActive(ctx.didiSessionState()) || isMcdActive(ctx.mcdSessionState());

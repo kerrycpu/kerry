@@ -219,7 +219,7 @@ public class AgentMessageRouter {
                 【用户消息】%s
 
                 只返回 JSON：
-                {"route":"chat|didi|continue_didi|travel|continue_travel|mcdonalds|continue_mcdonalds",
+                {"route":"chat|didi|continue_didi|travel|continue_travel|mcdonalds|continue_mcdonalds|culture|continue_culture",
                 "clear_travel_pending":false,"clear_didi_session":false,"clear_mcd_session":false,
                 "didi_intent":"estimate|list_orders|cancel|query|select_car|none",
                 "mcd_intent":"order|bind_coupons|points_redeem|bind_account|query_order|none",
@@ -260,6 +260,8 @@ public class AgentMessageRouter {
             case "continue_travel" -> AgentRoute.CONTINUE_TRAVEL;
             case "mcdonalds" -> AgentRoute.MCDONALDS;
             case "continue_mcdonalds" -> AgentRoute.CONTINUE_MCDONALDS;
+            case "culture" -> AgentRoute.CULTURE;
+            case "continue_culture" -> AgentRoute.CONTINUE_CULTURE;
             default -> AgentRoute.CHAT;
         };
     }

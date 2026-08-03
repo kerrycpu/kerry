@@ -24,5 +24,11 @@ public enum AgentRoute {
     MCDONALDS,
 
     /** 继续麦当劳多轮（绑定 / 点餐 / 支付） */
-    CONTINUE_MCDONALDS
+    CONTINUE_MCDONALDS,
+
+    /** 非遗文化探索（新开） */
+    CULTURE,
+
+    /** 继续非遗文化多轮（追问主题 / 识图讲解后追问） */
+    CONTINUE_CULTURE
 }

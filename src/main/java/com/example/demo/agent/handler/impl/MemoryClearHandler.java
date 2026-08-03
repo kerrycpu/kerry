@@ -10,6 +10,7 @@ import com.example.demo.agent.skill.SkillExecutor;
 import com.example.demo.agent.skill.didi.DidiRideSessionStore;
 import com.example.demo.agent.skill.mcdonalds.McDonaldsSessionStore;
 import com.example.demo.agent.skill.travel.TravelTaskStore;
+import com.example.demo.agent.skill.culture.CultureTaskStore;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
@@ -30,6 +31,7 @@ public class MemoryClearHandler implements MessageHandler {
     private final McDonaldsUserBindingStore mcdBindingStore;
     private final McDonaldsBindOtpStore mcdBindOtpStore;
     private final TravelTaskStore travelTaskStore;
+    private final CultureTaskStore cultureTaskStore;
 
     /**
      * @param memoryService         记忆门面
@@ -40,6 +42,7 @@ public class MemoryClearHandler implements MessageHandler {
      * @param mcdBindingStore       麦当劳账号绑定
      * @param mcdBindOtpStore       麦当劳绑定 OTP
      * @param travelTaskStore       Travel Capability 任务
+     * @param cultureTaskStore      Culture Capability 任务
      */
     public MemoryClearHandler(MemoryService memoryService, ContextMemory contextMemory,
                             DidiRideSessionStore didiRideSessionStore,
@@ -47,7 +50,8 @@ public class MemoryClearHandler implements MessageHandler {
                             McDonaldsSessionStore mcdSessionStore,
                             McDonaldsUserBindingStore mcdBindingStore,
                             McDonaldsBindOtpStore mcdBindOtpStore,
-                            TravelTaskStore travelTaskStore) {
+                            TravelTaskStore travelTaskStore,
+                            CultureTaskStore cultureTaskStore) {
         this.memoryService = memoryService;
         this.contextMemory = contextMemory;
         this.didiRideSessionStore = didiRideSessionStore;
@@ -56,6 +60,7 @@ public class MemoryClearHandler implements MessageHandler {
         this.mcdBindingStore = mcdBindingStore;
         this.mcdBindOtpStore = mcdBindOtpStore;
         this.travelTaskStore = travelTaskStore;
+        this.cultureTaskStore = cultureTaskStore;
     }
 
     @Override
@@ -81,6 +86,7 @@ public class MemoryClearHandler implements MessageHandler {
         didiRideSessionStore.clear(userId);
         skillExecutor.clearPending(userId);
         travelTaskStore.clear(userId);
+        cultureTaskStore.clear(userId);
         mcdSessionStore.clear(userId);
         mcdBindingStore.clear(userId);
         mcdBindOtpStore.clearByUserId(userId);
@@ -95,6 +101,7 @@ public class MemoryClearHandler implements MessageHandler {
                 • 滴滴订单记录
                 • 滴滴 Skill 会话
                 • 旅游 Skill 待处理
+                • 非遗 Culture 任务
                 • 麦当劳 Skill 会话
                 • 麦当劳账号绑定（手机号 + Token）
 
