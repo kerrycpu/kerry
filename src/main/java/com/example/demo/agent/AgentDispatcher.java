@@ -4,6 +4,7 @@ import com.example.demo.agent.extraction.MessageExtractor;
 import com.example.demo.agent.extraction.MessageExtractor.ExtractedMessage;
 import com.example.demo.agent.extraction.MessageExtractor.VoiceInfo;
 import com.example.demo.agent.handler.MessageHandler;
+import com.example.demo.agent.handler.impl.ChatHandler;
 import com.example.demo.agent.memory.ContextMemory;
 import com.example.demo.agent.memory.McDonaldsBindOtpStore;
 import com.example.demo.agent.memory.McDonaldsUserBindingStore;
@@ -37,11 +38,12 @@ import java.util.List;
  *   <li>调用 {@link MessageExtractor} 提取文字/图片/语音</li>
  *   <li>生成 displayText（供 Handler 匹配）</li>
  *   <li>组装 {@link AgentContext}</li>
- *   <li>遍历 {@link MessageHandler} 链，找到第一个命中者执行</li>
+ *   <li>精准命令 Handler（非 ChatHandler）优先匹配</li>
+ *   <li>统一路由 Skill；未接管则 ChatHandler 兜底</li>
  * </ol>
  *
- * <p>Handler 按 {@code @Order} 升序排列，
- * 匹配后立即 {@code return}，不会继续遍历后续 Handler。</p>
+ * <p>Handler 按 {@code @Order} 升序排列；命令 Handler 必须在 Skill 之前，
+ * 避免「绑定 &lt;ticket&gt;」被麦当劳等 Skill 误吃。</p>
  */
 @Slf4j
 @Component
@@ -149,57 +151,85 @@ public class AgentDispatcher {
                 imageBytes, voiceBytes, encodeType, sampleRate, fileBytes, fileName, traceRecorder,
                 PendingMessageCheck.get());
 
-        // 6. 统一 LLM 路由 → Skill / ChatHandler（仅文字消息）
-        if (text != null && imageBytes == null && fileBytes == null) {
-            try {
-                RouteDecision decision = messageRouter.route(ctx.getFromUserId(), text);
-                applyClearFlags(ctx.getFromUserId(), decision);
+        try {
+            // 6. 精准命令 Handler（help / 绑定桌面 / status…）必须先于 Skill 路由，
+            //    否则「绑定 xxxx」会被麦当劳绑定流程抢走。
+            if (tryDispatchHandlers(ctx, displayText, false)) {
+                return;
+            }
 
-                if (dispatchRoutedSkill(ctx.getFromUserId(), text, IlinkReplySender.from(client), decision)) {
-                    traceRecorder.finish();
-                    return;
-                }
-            } catch (Exception e) {
-                log.error("统一路由失败，尝试规则兜底: {}", e.getMessage());
+            // 7. 统一 LLM 路由 → Skill（仅文字消息）
+            if (text != null && imageBytes == null && fileBytes == null) {
                 try {
-                    if (didiSkillExecutor.tryHandleRuleBased(ctx.getFromUserId(), text,
-                            IlinkReplySender.from(client))) {
-                        log.info("DidiSkill 规则兜底已接管 userId={}", ctx.getFromUserId());
-                        memoryService.appendSkillTurn(ctx.getFromUserId(), "滴滴打车", text,
-                                "(Skill 已回复，详见上条微信消息)");
-                        traceRecorder.mark("didi-skill-fallback");
-                        traceRecorder.finish();
+                    RouteDecision decision = messageRouter.route(ctx.getFromUserId(), text);
+                    ReplySender skillSender = IlinkReplySender.from(client);
+                    maybeAnnounceReplacedFlow(ctx.getFromUserId(), decision, skillSender);
+                    applyClearFlags(ctx.getFromUserId(), decision);
+
+                    if (dispatchRoutedSkill(ctx.getFromUserId(), text, skillSender, decision)) {
                         return;
                     }
-                } catch (IOException ioEx) {
-                    log.error("DidiSkill 规则兜底失败: {}", ioEx.getMessage());
-                }
-            }
-        }
-
-        // 7. 责任链遍历：第一个 matches() 返回 true 的 Handler 执行后即停止
-        try {
-            for (MessageHandler handler : handlers) {
-                if (handler.matches(displayText)) {
-                    long started = System.nanoTime();
-                    traceRecorder.setHandler(handler.getClass().getSimpleName());
+                } catch (Exception e) {
+                    log.error("统一路由失败，尝试规则兜底: {}", e.getMessage());
                     try {
-                        handler.handle(ctx);
-                    } catch (Exception e) {
-                        log.error("handler 处理失败: {}", e.getMessage(), e);
-                        traceRecorder.fail(e.getMessage());
-                        ctx.reply("处理失败，请稍后重试");
-                    } finally {
-                        log.info("LATENCY stage=handler handler={} handlerMs={}",
-                                handler.getClass().getSimpleName(),
-                                (System.nanoTime() - started) / 1_000_000);
+                        if (didiSkillExecutor.tryHandleRuleBased(ctx.getFromUserId(), text,
+                                IlinkReplySender.from(client))) {
+                            log.info("DidiSkill 规则兜底已接管 userId={}", ctx.getFromUserId());
+                            memoryService.appendSkillTurn(ctx.getFromUserId(), "滴滴打车", text,
+                                    "(Skill 已回复，详见上条微信消息)");
+                            traceRecorder.mark("didi-skill-fallback");
+                            return;
+                        }
+                    } catch (IOException ioEx) {
+                        log.error("DidiSkill 规则兜底失败: {}", ioEx.getMessage());
                     }
-                    return;
                 }
             }
+
+            // 8. ChatHandler 兜底
+            tryDispatchHandlers(ctx, displayText, true);
         } finally {
             traceRecorder.finish();
         }
+    }
+
+    /**
+     * 按责任链执行 Handler。
+     *
+     * @param ctx           上下文
+     * @param displayText   用于 matches 的展示文本
+     * @param chatHandlerOnly true 时只跑 {@link ChatHandler}；false 时跳过 ChatHandler
+     * @return 是否已有 Handler 处理并结束
+     */
+    private boolean tryDispatchHandlers(AgentContext ctx, String displayText, boolean chatHandlerOnly) {
+        for (MessageHandler handler : handlers) {
+            boolean isChat = handler instanceof ChatHandler;
+            if (chatHandlerOnly != isChat) {
+                continue;
+            }
+            if (!handler.matches(displayText)) {
+                continue;
+            }
+            long started = System.nanoTime();
+            traceRecorder.setHandler(handler.getClass().getSimpleName());
+            try {
+                handler.handle(ctx);
+            } catch (Exception e) {
+                log.error("handler 处理失败: {}", e.getMessage(), e);
+                traceRecorder.fail(e.getMessage());
+                try {
+                    ctx.reply("处理失败，请稍后重试");
+                } catch (Exception replyEx) {
+                    log.error("失败提示发送失败: {}", replyEx.getMessage());
+                }
+            } finally {
+                log.info("LATENCY stage=handler handler={} handlerMs={}",
+                        handler.getClass().getSimpleName(),
+                        (System.nanoTime() - started) / 1_000_000);
+            }
+            return true;
+        }
+        return false;
     }
 
     private static String resolveMessageType(String text, byte[] imageBytes,
@@ -225,18 +255,51 @@ public class AgentDispatcher {
         return "text";
     }
 
+    /**
+     * 同 Skill 静默替换新开时，先提示用户上一单已结束。
+     *
+     * @param userId   用户 ID
+     * @param decision 路由决策
+     * @param sender   回复出口
+     */
+    private void maybeAnnounceReplacedFlow(String userId, RouteDecision decision, ReplySender sender) {
+        if (decision == null || sender == null) {
+            return;
+        }
+        RouteDecision safe = AgentMessageRouter.sanitizeClearFlags(decision);
+        boolean replaced =
+                (safe.clearDidiSession() && safe.route() == AgentRoute.DIDI)
+                        || (safe.clearMcdSession() && safe.route() == AgentRoute.MCDONALDS)
+                        || (safe.clearTravelPending() && safe.route() == AgentRoute.TRAVEL);
+        if (!replaced) {
+            return;
+        }
+        try {
+            sender.sendText(userId, "已结束上一单，按你的新需求开始。");
+        } catch (IOException e) {
+            log.warn("新开提示发送失败 userId={}: {}", userId, e.getMessage());
+        }
+    }
+
+    /**
+     * 按路由决策清除 Skill 会话；SSO：continue_* 不得清自己（Router 已 sanitize，此处再兜底）。
+     *
+     * @param userId   用户 ID
+     * @param decision 路由决策
+     */
     private void applyClearFlags(String userId, RouteDecision decision) {
-        if (decision.clearTravelPending()) {
+        RouteDecision safe = AgentMessageRouter.sanitizeClearFlags(decision);
+        if (safe.clearTravelPending()) {
             skillExecutor.clearPending(userId);
             log.info("已清除旅游 Skill pending userId={}", userId);
         }
-        if (decision.clearDidiSession()) {
+        if (safe.clearDidiSession()) {
             didiRideSessionStore.clear(userId);
             contextMemory.clearPendingDidiRide(userId);
             contextMemory.clearPendingDidiLocation(userId);
             log.info("已清除滴滴 Skill 会话 userId={}", userId);
         }
-        if (decision.clearMcdSession()) {
+        if (safe.clearMcdSession()) {
             mcdSessionStore.clear(userId);
             log.info("已清除麦当劳 Skill 会话 userId={}", userId);
         }
@@ -245,7 +308,7 @@ public class AgentDispatcher {
     /**
      * 桌面/HTTP 文字入口：路由 + Handler，回复走 {@link ReplySender}。
      *
-     * @param userId 用户 ID（桌面约定 {@code desktop:sessionId}）
+     * @param userId 用户 ID（桌面端为扫码绑定后的 wechatUserId）
      * @param text   用户文字
      * @param sender 流式或一次性回复出口
      * @throws IOException 分发或回复失败时抛出
@@ -260,6 +323,7 @@ public class AgentDispatcher {
         try {
             try {
                 RouteDecision decision = messageRouter.route(userId, text);
+                maybeAnnounceReplacedFlow(userId, decision, sender);
                 applyClearFlags(userId, decision);
                 if (dispatchRoutedSkill(userId, text, sender, decision)) {
                     return;

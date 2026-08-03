@@ -107,7 +107,9 @@ public class PromptBuilder {
         sb.append("规则：\n");
 
         sb.append("- Tool 元问题（问有哪些工具/有没有某工具等）→ 只调用 tool_list，不要调用被问到的那个 Tool\n");
-        sb.append("- 多轮 Skill（绑定麦当劳、点餐、领券、滴滴叫车、出行规划）→ skill_invoke(skill, action)；"
+        sb.append("- 多轮 Skill（绑定麦当劳、点餐、领券、滴滴叫车、出行规划）→ skill_invoke(skill, action, user_text=用户原文)；"
+                + "若用户已在 Skill 流程中追问/选车/确认 → action=continue 并传 user_text；"
+                + "禁止空文本重新 estimate/order/plan；"
                 + "只读麦当劳查询仍用 mcdonalds_query；禁止用 mcdonalds_query 做绑定/下单\n");
 
         sb.append("- 语音/TTS：不要在回复正文里写舞台说明。调用 voice(action=list|set|reply|repeat, profile可选)\n");

@@ -22,14 +22,31 @@ public final class McDonaldsUserReplyFormatter {
      */
     public static String format(String toolName, String text, String rawJson, ObjectMapper objectMapper) {
         if (toolName == null) {
-            return stripTechnicalNoise(text);
+            return formatGeneric(text, rawJson, objectMapper);
         }
         return switch (toolName) {
             case "query-my-account" -> formatAccount(text, rawJson, objectMapper);
             case "auto-bind-coupons" -> formatBindCoupons(text);
             case "query-my-coupons", "available-coupons" -> formatCouponList(text);
-            default -> stripTechnicalNoise(text);
+            case "query-meals" -> McDonaldsMenuFormatter.format(text, rawJson, objectMapper);
+            default -> formatGeneric(text, rawJson, objectMapper);
         };
+    }
+
+    /**
+     * 通用展示：若像菜单 JSON 则格式化，否则去技术噪声。
+     *
+     * @param text         文本
+     * @param rawJson      原始 JSON
+     * @param objectMapper JSON
+     * @return 用户可读文本
+     */
+    public static String formatGeneric(String text, String rawJson, ObjectMapper objectMapper) {
+        if (McDonaldsMenuFormatter.looksLikeRawMenuJson(text)
+                || McDonaldsMenuFormatter.looksLikeRawMenuJson(rawJson)) {
+            return McDonaldsMenuFormatter.format(text, rawJson, objectMapper);
+        }
+        return stripTechnicalNoise(text);
     }
 
     /**

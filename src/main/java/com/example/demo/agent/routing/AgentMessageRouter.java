@@ -4,19 +4,21 @@ import com.example.demo.agent.llm.LlmClient;
 import com.example.demo.agent.llm.LlmClient.LlmResponse;
 import com.example.demo.agent.routing.contributor.SkillRouteContributor;
 import com.example.demo.agent.skill.didi.DidiIntent;
-import com.example.demo.agent.skill.mcdonalds.McDonaldsIntent;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.core.annotation.Order;
+import org.springframework.core.annotation.AnnotationAwareOrderComparator;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
-import java.util.Comparator;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
 /**
- * 统一消息路由器：聚合各 {@link SkillRouteContributor} 做规则快路与 LLM 路由。
+ * 统一消息路由器：LLM-First 裁决 Skill 轮次（方案 B）。
+ *
+ * <p>有进行中会话时：仅硬格式（手机号/OTP/Token）可规则 CONTINUE，其余一律带 Step Card 交 LLM。
+ * 无进行中会话时：保留 IDLE {@code tryFastRoute} ENTER，再 LLM。</p>
  */
 @Slf4j
 @Component
@@ -37,12 +39,9 @@ public class AgentMessageRouter {
             List<SkillRouteContributor> contributors) {
         this.llmClient = llmClient;
         this.objectMapper = objectMapper;
-        this.contributors = contributors.stream()
-                .sorted(Comparator.comparingInt(c -> {
-                    Order order = c.getClass().getAnnotation(Order.class);
-                    return order == null ? 100 : order.value();
-                }))
-                .toList();
+        List<SkillRouteContributor> sorted = new ArrayList<>(contributors);
+        AnnotationAwareOrderComparator.sort(sorted);
+        this.contributors = List.copyOf(sorted);
     }
 
     /**
@@ -60,47 +59,39 @@ public class AgentMessageRouter {
         RouteContext ctx = buildContext(userId);
         String trimmed = userMessage.trim();
 
-        // 任一 Skill 进行中：先尝试明显「继续当前流程」快路，其余交 LLM
-        if (hasActiveSkillSession(ctx)) {
-            Optional<RouteDecision> activeFast = tryActiveSessionContinueFastRoute(trimmed, ctx);
-            if (activeFast.isPresent()) {
-                log.info("Agent 进行中快路 userId={} ctx={} → route={}",
-                        userId, ctx, activeFast.get().route());
-                return activeFast.get();
+        if (SkillSessionOwnership.hasActiveSkillSession(ctx)) {
+            Optional<RouteDecision> hardFormat = tryHardFormatContinue(trimmed, ctx);
+            if (hardFormat.isPresent()) {
+                log.info("Agent 硬格式快路 userId={} ctx={} → route={}",
+                        userId, ctx, hardFormat.get().route());
+                return sanitizeClearFlags(hardFormat.get());
             }
-            return routeByLlm(userId, trimmed, ctx);
+            return sanitizeClearFlags(routeByLlm(userId, trimmed, ctx));
         }
 
         Optional<RouteDecision> fast = tryFastRoute(trimmed, ctx);
         if (fast.isPresent()) {
             log.info("Agent 规则路由 userId={} ctx={} → route={}",
                     userId, ctx, fast.get().route());
-            return fast.get();
+            return sanitizeClearFlags(fast.get());
         }
 
-        return routeByLlm(userId, trimmed, ctx);
+        return sanitizeClearFlags(routeByLlm(userId, trimmed, ctx));
     }
 
     /**
-     * 进行中会话的明确续聊快路（如选店序号「1」），避免 LLM 误判到 Chat。
+     * 硬格式续聊（各 Contributor 的 tryContinueFastRoute，仅允许 OTP/手机号等）。
      *
      * @param userMessage 用户消息
      * @param ctx         路由上下文
-     * @return 命中时返回 continue_* 决策
+     * @return 命中时返回 continue_*
      */
-    private static Optional<RouteDecision> tryActiveSessionContinueFastRoute(
-            String userMessage, RouteContext ctx) {
-        String mcdState = ctx.mcdSessionState();
-        if (mcdState != null && McDonaldsIntent.isActiveFlowReply(userMessage, mcdState)) {
-            return Optional.of(RouteDecision.continueMcdonalds());
-        }
-        String didiState = ctx.didiSessionState();
-        if ("WAITING_CAR_TYPE".equals(didiState)
-                && DidiIntent.parseCarType(userMessage).isPresent()) {
-            return Optional.of(RouteDecision.continueDidi());
-        }
-        if (ctx.travelPending()) {
-            return Optional.empty();
+    private Optional<RouteDecision> tryHardFormatContinue(String userMessage, RouteContext ctx) {
+        for (SkillRouteContributor contributor : contributors) {
+            Optional<RouteDecision> decision = contributor.tryContinueFastRoute(userMessage, ctx);
+            if (decision.isPresent()) {
+                return decision;
+            }
         }
         return Optional.empty();
     }
@@ -108,7 +99,7 @@ public class AgentMessageRouter {
     private RouteDecision routeByLlm(String userId, String userMessage, RouteContext ctx) {
         String prompt = buildPrompt(userMessage, ctx);
         LlmResponse resp = llmClient.call(prompt);
-        String json = extractJson(resp.content());
+        String json = extractJson(resp == null ? null : resp.content());
         log.info("Agent LLM 路由 userId={} ctx={} → {}", userId, ctx, json);
 
         try {
@@ -120,20 +111,41 @@ public class AgentMessageRouter {
     }
 
     /**
-     * 是否存在进行中的 Skill 会话（需 LLM 判断是否继续或换话题）。
+     * continue_* 路由不得 clear 自身会话。
      *
-     * @param ctx 路由上下文
-     * @return true 表示至少有一个 Skill 非 IDLE
+     * @param decision 原始决策
+     * @return 校正后的决策
      */
-    private static boolean hasActiveSkillSession(RouteContext ctx) {
-        if (ctx.travelPending()) {
-            return true;
+    public static RouteDecision sanitizeClearFlags(RouteDecision decision) {
+        if (decision == null) {
+            return RouteDecision.chat();
         }
-        if (ctx.didiSessionState() != null && !"IDLE".equals(ctx.didiSessionState())) {
-            return true;
+        boolean clearTravel = decision.clearTravelPending();
+        boolean clearDidi = decision.clearDidiSession();
+        boolean clearMcd = decision.clearMcdSession();
+        switch (decision.route()) {
+            case CONTINUE_TRAVEL -> clearTravel = false;
+            case CONTINUE_DIDI -> clearDidi = false;
+            case CONTINUE_MCDONALDS -> clearMcd = false;
+            default -> {
+            }
         }
-        String mcd = ctx.mcdSessionState();
-        return mcd != null && !RouteContext.MCD_IDLE.equals(mcd) && !"DONE".equals(mcd);
+        if (clearTravel == decision.clearTravelPending()
+                && clearDidi == decision.clearDidiSession()
+                && clearMcd == decision.clearMcdSession()) {
+            return decision;
+        }
+        return new RouteDecision(
+                decision.route(),
+                clearTravel,
+                clearDidi,
+                clearMcd,
+                decision.didiIntent(),
+                decision.mcdIntent(),
+                decision.origin(),
+                decision.destination(),
+                decision.city(),
+                decision.orderId());
     }
 
     private Optional<RouteDecision> tryFastRoute(String userMessage, RouteContext ctx) {
@@ -161,24 +173,47 @@ public class AgentMessageRouter {
             ctxSection.append(contributor.contextSection(ctx)).append('\n');
         }
 
+        StringBuilder stepSection = new StringBuilder("【进行中步骤 Step Cards】\n");
+        boolean anyStep = false;
+        for (SkillRouteContributor contributor : contributors) {
+            for (SkillStepCard card : contributor.stepCards(ctx)) {
+                stepSection.append(card.toPromptBlock()).append('\n');
+                anyStep = true;
+            }
+        }
+        if (!anyStep) {
+            stepSection.append("（无）\n");
+        }
+
         StringBuilder rules = new StringBuilder("【路由规则】\n");
         rules.append("- chat：普通问答，或与当前 Skill 无关的新话题；应 clear 无关 pending\n");
         for (SkillRouteContributor contributor : contributors) {
             rules.append(contributor.routingRulesSection()).append('\n');
         }
-        rules.append("""
-                【重要】当【当前上下文】中存在进行中的 Skill 时，你必须判断用户本条消息是在继续该流程，还是已换话题：
-                - 继续当前流程 → continue_*（如 continue_mcdonalds、continue_didi）
-                - 换话题 / 新任务 → chat 或对应新 Skill，并 clear 无关 session（clear_mcd_session / clear_didi_session / clear_travel_pending）
-                - 例：麦当劳选餐中，用户说「可乐」→ continue_mcdonalds
-                - 例：麦当劳选餐中，用户说「每天8点发新闻」→ chat, clear_mcd_session=true
-                - 例：滴滴等选车型，用户说「查北京天气」→ chat, clear_didi_session=true
-                - 例：滴滴等选车型，用户说「先点麦当劳」→ mcdonalds, clear_didi_session=false
-                """);
+        boolean active = SkillSessionOwnership.hasActiveSkillSession(ctx);
+        if (active) {
+            rules.append("""
+                    【重要·LLM-First 会话归属】
+                    - 先阅读全部 Step Cards：仅当用户话匹配某 skill 的 waiting_for/accept 时 → continue_该skill
+                    - 不匹配任何 Step Card → chat 或 switch 到明确新意图的 Skill，并正确 clear
+                    - 多 Skill 同时进行时：裸「取消」优先处理点餐取消或追问取消哪个；禁止变成滴滴「请选择车型」
+                    - 例：麦当劳 WAITING_ITEMS + 滴滴 WAITING_CAR_TYPE +「取消」
+                      → continue_mcdonalds（取消点餐）或 chat+clear_mcd，禁止 continue_didi
+                    - 例：仅滴滴等选车 +「快车」→ continue_didi
+                    - 例：滴滴等选车 +「先点麦当劳」→ mcdonalds, clear_didi_session=false
+                    - 例：滴滴等选车 +「查北京天气」→ chat, clear_didi_session=true
+                    - 禁止用规则关键词硬推下一步；你必须根据 Step Cards 判断
+                    """);
+        } else {
+            rules.append("""
+                    【重要】无进行中 Skill 时按意图 ENTER；宽泛口语优先 chat，避免误进。
+                    """);
+        }
 
         return """
-                你是 Agent 消息路由器。根据【用户消息】和【当前会话上下文】决定走哪条处理链路。
+                你是 Agent 消息路由器。根据【用户消息】、【当前上下文】和【Step Cards】决定链路。
 
+                %s
                 %s
                 %s
                 【用户消息】%s
@@ -189,7 +224,7 @@ public class AgentMessageRouter {
                 "didi_intent":"estimate|list_orders|cancel|query|select_car|none",
                 "mcd_intent":"order|bind_coupons|points_redeem|bind_account|query_order|none",
                 "origin":"","destination":"","city":"","order_id":""}"""
-                .formatted(ctxSection, rules, userMessage);
+                .formatted(ctxSection, stepSection, rules, userMessage);
     }
 
     private RouteDecision parseDecision(String json) throws Exception {

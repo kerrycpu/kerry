@@ -10,6 +10,7 @@ import org.springframework.stereotype.Service;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 
 /**
  * LLM 编排层——标准 OpenAI Function Calling 循环。
@@ -41,12 +42,56 @@ public class LlmService {
     }
 
     public ChatResult chat(String userId, String userMessage) {
-        return chat(userId, userMessage, userMessage);
+        return chat(userId, userMessage, userMessage, null, null);
     }
 
+    /**
+     * 非流式聊天（微信等通道）。
+     *
+     * @param userId        用户 ID
+     * @param userMessage   用户原文（写入记忆）
+     * @param promptContent 实际送入模型的内容
+     * @return 聊天结果
+     */
     public ChatResult chat(String userId, String userMessage, String promptContent) {
+        return chat(userId, userMessage, promptContent, null, null);
+    }
+
+    /**
+     * 聊天编排；正文流式回调。
+     *
+     * @param userId        用户 ID
+     * @param userMessage   用户原文（写入记忆）
+     * @param promptContent 实际送入模型的内容
+     * @param onTextDelta   文本增量回调；null 则整包返回
+     * @return 聊天结果
+     */
+    public ChatResult chat(
+            String userId,
+            String userMessage,
+            String promptContent,
+            Consumer<String> onTextDelta) {
+        return chat(userId, userMessage, promptContent, onTextDelta, null);
+    }
+
+    /**
+     * 聊天编排；正文 + 思考过程流式回调（桌面端）。
+     *
+     * @param userId          用户 ID
+     * @param userMessage     用户原文（写入记忆）
+     * @param promptContent   实际送入模型的内容
+     * @param onTextDelta     文本增量回调；null 则整包返回
+     * @param onThinkingDelta 思考增量回调；可为 null
+     * @return 聊天结果
+     */
+    public ChatResult chat(
+            String userId,
+            String userMessage,
+            String promptContent,
+            Consumer<String> onTextDelta,
+            Consumer<String> onThinkingDelta) {
         long totalStarted = System.nanoTime();
-        log.info("LLM 开始, userId={}", userId);
+        log.info("LLM 开始, userId={} stream={}", userId, onTextDelta != null);
         traceRecorder.mark("llm");
 
         try {
@@ -68,7 +113,7 @@ public class LlmService {
 
                 LlmResponse response;
                 try {
-                    response = llmClient.call(prompt, null, tools);
+                    response = invokeModel(prompt, tools, onTextDelta, onThinkingDelta);
                 } finally {
                     log.info("LATENCY stage=llm_round round={} llmRoundMs={}",
                             round + 1, elapsed(roundStarted));
@@ -98,7 +143,7 @@ public class LlmService {
                             continue;
                         }
 
-                        String result = toolRegistry.execute(toolName, userId, args);
+                        String result = toolRegistry.execute(toolName, userId, args, userMessage);
                         traceRecorder.tool(toolName, args, result);
                         toolResults.add(new PromptBuilder.ToolResult(toolName, args, result));
                         log.info("工具 {} 完成", toolName);
@@ -116,7 +161,7 @@ public class LlmService {
                             }
                             log.info("连续均为重复工具调用，直接生成回复");
                             String finalPrompt = buildFinalPrompt(userMessage, toolResults);
-                            LlmResponse finalResp = llmClient.call(finalPrompt);
+                            LlmResponse finalResp = invokeModel(finalPrompt, null, onTextDelta, onThinkingDelta);
                             traceRecorder.text("llm_reply", finalResp.content());
                             memoryService.append(userId, userMessage, finalResp.content());
                             persistWorkMemory(userId, userMessage, toolResults);
@@ -147,7 +192,7 @@ public class LlmService {
                 traceRecorder.mark("llm_max");
             }
             String finalPrompt = buildFinalPrompt(userMessage, toolResults);
-            LlmResponse finalResp = llmClient.call(finalPrompt);
+            LlmResponse finalResp = invokeModel(finalPrompt, null, onTextDelta, onThinkingDelta);
             traceRecorder.text("llm_reply", finalResp.content());
             memoryService.append(userId, userMessage, finalResp.content());
             persistWorkMemory(userId, userMessage, toolResults);
@@ -161,6 +206,26 @@ public class LlmService {
         } finally {
             log.info("LATENCY stage=llm_total llmTotalMs={}", elapsed(totalStarted));
         }
+    }
+
+    /**
+     * 按是否需要文本流式选择 {@link LlmClient#streamCall} 或 {@link LlmClient#call}。
+     *
+     * @param prompt          完整 prompt
+     * @param tools           工具列表；可为 null
+     * @param onTextDelta     文本增量；null 则非流式
+     * @param onThinkingDelta 思考增量
+     * @return 模型响应
+     */
+    private LlmResponse invokeModel(
+            String prompt,
+            List<Map<String, Object>> tools,
+            Consumer<String> onTextDelta,
+            Consumer<String> onThinkingDelta) {
+        if (onTextDelta != null || onThinkingDelta != null) {
+            return llmClient.streamCall(prompt, null, tools, onTextDelta, onThinkingDelta);
+        }
+        return llmClient.call(prompt, null, tools);
     }
 
     private void persistWorkMemory(

@@ -58,6 +58,36 @@ public final class RecordingReplySender implements ReplySender {
     }
 
     @Override
+    public boolean supportsLiveTextStream() {
+        return delegate.supportsLiveTextStream();
+    }
+
+    @Override
+    public boolean hasStreamedText() {
+        return delegate.hasStreamedText();
+    }
+
+    @Override
+    public boolean supportsVoiceFile() {
+        return delegate.supportsVoiceFile();
+    }
+
+    @Override
+    public void sendTextDelta(String userId, String delta) throws IOException {
+        // 增量拼接，不加换行（与整段 sendText 不同）
+        if (delta != null && !delta.isEmpty()) {
+            assistantReply.append(delta);
+        }
+        delegate.sendTextDelta(userId, delta);
+    }
+
+    @Override
+    public void sendThinkingDelta(String userId, String delta) throws IOException {
+        // 思考过程不写入短期记忆摘要，仅转发
+        delegate.sendThinkingDelta(userId, delta);
+    }
+
+    @Override
     public void sendImage(String userId, byte[] data, String fileName, String caption) throws IOException {
         appendPart("[图片:" + (fileName == null || fileName.isBlank() ? "image" : fileName) + "]");
         delegate.sendImage(userId, data, fileName, caption);

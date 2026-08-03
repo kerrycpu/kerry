@@ -1,5 +1,7 @@
 package com.example.demo.agent.skill.mcdonalds;
 
+import com.example.demo.service.mcdonalds.McDonaldsMenuFormatter;
+import com.example.demo.service.mcdonalds.McDonaldsUserReplyFormatter;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
@@ -44,7 +46,7 @@ public final class McDonaldsMealCatalog {
     }
 
     /**
-     * 提取菜单展示文本（markdown 或格式化摘要）。
+     * 提取菜单展示文本（可读摘要，禁止直接回传 categories JSON）。
      *
      * @param menuRawJson  菜单 rawJson
      * @param objectMapper JSON
@@ -52,14 +54,13 @@ public final class McDonaldsMealCatalog {
      */
     public static String displayText(String menuRawJson, ObjectMapper objectMapper) {
         String text = unwrapText(menuRawJson, objectMapper);
-        if (text != null && !text.isBlank()) {
-            return text.trim();
+        if (McDonaldsMenuFormatter.looksLikeRawMenuJson(text)
+                || McDonaldsMenuFormatter.looksLikeRawMenuJson(menuRawJson)
+                || text == null || text.isBlank()) {
+            return McDonaldsMenuFormatter.format(text, menuRawJson, objectMapper);
         }
-        JsonNode data = extractData(menuRawJson, objectMapper);
-        if (data != null && !data.isMissingNode()) {
-            return data.toString();
-        }
-        return "";
+        // markdown 等人可读正文可直接用，仍去掉技术噪声
+        return McDonaldsUserReplyFormatter.stripTechnicalNoise(text);
     }
 
     private static List<McDonaldsMealOption> parseStructuredData(JsonNode data) {

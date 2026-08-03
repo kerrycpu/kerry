@@ -37,4 +37,16 @@ class McDonaldsMealCatalogTest {
         String raw = "{\"_text\":\"### 麦当劳菜单\\n可乐 ¥10\"}";
         assertTrue(McDonaldsMealCatalog.displayText(raw, objectMapper).contains("可乐"));
     }
+
+    @Test
+    void displayText_formatsRawCategoriesJson() {
+        String raw = """
+                {"_text":"{\\"categories\\":[{\\"name\\":\\"人气热卖\\",\\"meals\\":[{\\"code\\":\\"1\\"}]}],
+                \\"meals\\":{\\"1\\":{\\"name\\":\\"巨无霸\\",\\"currentPrice\\":\\"22\\"}}}"}
+                """;
+        String text = McDonaldsMealCatalog.displayText(raw, objectMapper);
+        assertTrue(text.contains("巨无霸") || text.contains("人气热卖") || text.contains("餐品"));
+        assertFalse(text.trim().startsWith("{"));
+        assertFalse(text.contains("\"categories\""));
+    }
 }

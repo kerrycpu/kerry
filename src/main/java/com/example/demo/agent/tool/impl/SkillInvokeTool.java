@@ -45,7 +45,8 @@ public class SkillInvokeTool implements Tool {
                 + "麦当劳：bind=绑定账号、order=点餐、coupons=领券、points=积分兑换、query_order=查/取消订单。"
                 + "滴滴：estimate=估价叫车、list_orders=我的订单、cancel=取消订单。"
                 + "出行：plan=旅游/出行规划。"
-                + "用户已在 Skill 多轮中时用 action=continue。"
+                + "用户已在 Skill 多轮中时必须用 action=continue，并传 user_text=用户原文；"
+                + "禁止在进行中会话用空文本重新 estimate/order/plan。"
                 + "绑定麦当劳/点餐/叫车/领券等必须调本 Tool，禁止用 mcdonalds_query 代替绑定或下单。";
     }
 
@@ -60,6 +61,9 @@ public class SkillInvokeTool implements Tool {
                 "type", "string",
                 "description", "子动作：mcdonalds=bind|order|coupons|points|query_order|continue；"
                         + "didi=estimate|list_orders|cancel|continue；travel=plan|continue"));
+        properties.put("user_text", Map.of(
+                "type", "string",
+                "description", "用户本轮原文（继续流程时必填）"));
         return Map.of(
                 "type", "object",
                 "properties", properties,
@@ -73,6 +77,11 @@ public class SkillInvokeTool implements Tool {
 
     @Override
     public String execute(String userId, String input) {
+        return execute(userId, input, null);
+    }
+
+    @Override
+    public String execute(String userId, String input, String userMessage) {
         String skill = ToolJson.field(input, "skill");
         String action = ToolJson.field(input, "action");
         if (skill == null || skill.isBlank() || action == null || action.isBlank()) {
@@ -83,7 +92,12 @@ public class SkillInvokeTool implements Tool {
         if (!isValidAction(normalizedSkill, normalizedAction)) {
             return "错误：不支持的 skill/action 组合：" + normalizedSkill + "/" + normalizedAction;
         }
-        return skillInvokeService.invoke(userId, "", normalizedSkill, normalizedAction);
+        String userText = ToolJson.field(input, "user_text");
+        if (userText == null || userText.isBlank()) {
+            userText = userMessage;
+        }
+        return skillInvokeService.invoke(userId, userText == null ? "" : userText,
+                normalizedSkill, normalizedAction);
     }
 
     @Override

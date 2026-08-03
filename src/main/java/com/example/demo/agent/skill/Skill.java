@@ -51,9 +51,59 @@ public interface Skill {
         List<String> missing = new ArrayList<>();
         for (SlotSchema.SlotDef def : slotSchema().slots()) {
             if (def.required() && ctx.slot(def.key()).isBlank()) {
-                missing.add(def.label());
+                missing.add(shortLabel(def.label()));
             }
         }
         return missing;
+    }
+
+    /**
+     * 确认阶段展示文案；空则用执行器默认「已为你分析需求」。
+     *
+     * @param ctx 上下文
+     * @return 自定义确认/菜单文案；null 表示默认
+     */
+    default String buildConfirmMessage(SkillContext ctx) {
+        return null;
+    }
+
+    /**
+     * 确认阶段非「确认/取消」时的处理（如菜单选 1/攻略）。
+     *
+     * @param ctx     上下文（可写槽位）
+     * @param message 用户消息
+     * @return EXECUTE 立即执行；HANDLED 已回复待继续；PASS 交默认确认逻辑
+     */
+    default ConfirmPhaseResult onConfirmPhaseMessage(SkillContext ctx, String message) {
+        return ConfirmPhaseResult.PASS;
+    }
+
+    /**
+     * 确认阶段自定义处理结果。
+     */
+    enum ConfirmPhaseResult {
+        /** 未处理，走默认确认/取消 */
+        PASS,
+        /** 已回复用户，继续等待 */
+        HANDLED,
+        /** 槽位已就绪，立即执行步骤 */
+        EXECUTE
+    }
+
+    /**
+     * 槽位展示名去掉括号说明。
+     *
+     * @param label 原始 label
+     * @return 短名
+     */
+    static String shortLabel(String label) {
+        if (label == null || label.isBlank()) {
+            return "";
+        }
+        int idx = label.indexOf('（');
+        if (idx < 0) {
+            idx = label.indexOf('(');
+        }
+        return idx > 0 ? label.substring(0, idx).trim() : label.trim();
     }
 }

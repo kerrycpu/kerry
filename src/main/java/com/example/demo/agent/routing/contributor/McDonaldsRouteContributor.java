@@ -1,24 +1,29 @@
 package com.example.demo.agent.routing.contributor;
 
+import com.example.demo.agent.ReplySender;
 import com.example.demo.agent.memory.ContextMemory;
 import com.example.demo.agent.memory.McDonaldsUserBindingStore;
+import com.example.demo.agent.routing.HardFormatContinue;
 import com.example.demo.agent.routing.RouteContext;
 import com.example.demo.agent.routing.RouteDecision;
+import com.example.demo.agent.routing.SkillSessionOwnership;
+import com.example.demo.agent.routing.SkillStepCard;
 import com.example.demo.agent.skill.mcdonalds.McDonaldsIntent;
 import com.example.demo.agent.skill.mcdonalds.McDonaldsSession;
 import com.example.demo.agent.skill.mcdonalds.McDonaldsSessionStore;
 import com.example.demo.agent.skill.mcdonalds.McDonaldsSkillExecutor;
-import com.example.demo.agent.ReplySender;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
+import java.util.List;
 import java.util.Optional;
 
 /**
  * 麦当劳 Skill 路由贡献者。
  *
- * <p>{@link Order#value()}=5，优先于滴滴，避免「我的订单/取消订单」误路由。</p>
+ * <p>{@link Order#value()}=5，优先于滴滴处理「我的订单」等模糊查单；
+ * 含打车域或仅有滴滴可取消单时的「取消订单」让给滴滴。</p>
  */
 @Component
 @Order(5)
@@ -59,30 +64,108 @@ public class McDonaldsRouteContributor implements SkillRouteContributor {
 
     @Override
     public Optional<RouteDecision> tryFastRoute(String userMessage, RouteContext ctx) {
-        // 进行中会话由 AgentMessageRouter 统一走 LLM，此处仅处理 IDLE 下的明确新意图
-
-        if (McDonaldsIntent.isOrderInquiry(userMessage) && bindingStore.isBound(ctx.userId())) {
-            return Optional.of(RouteDecision.mcdonalds(McDonaldsIntent.Type.QUERY_ORDER));
+        if (SkillSessionOwnership.isMcdActive(ctx.mcdSessionState())) {
+            return Optional.empty();
         }
-
+        // 只读查询 → chat，避免误进 Skill
         if (McDonaldsIntent.isReadOnlyQuery(userMessage)) {
             return Optional.of(RouteDecision.chat());
         }
-
-        if (McDonaldsIntent.isPriceOrOrderQuery(userMessage)) {
-            return Optional.of(RouteDecision.mcdonalds(McDonaldsIntent.Type.ORDER));
-        }
-
+        // 高精度意图：查单/取消、绑定、领券、积分；宽泛点餐留给 LLM，减少产品名误进
         Optional<McDonaldsIntent.Type> intent = McDonaldsIntent.detectNewIntent(userMessage);
-        if (intent.isPresent()) {
-            return Optional.of(RouteDecision.mcdonalds(intent.get()));
+        if (intent.isEmpty()) {
+            return Optional.empty();
         }
+        return switch (intent.get()) {
+            case QUERY_ORDER -> {
+                // 裸「取消订单」且本 session 仅有滴滴可取消单 → 让给滴滴
+                if (McDonaldsIntent.isAmbiguousCancelOrder(userMessage)
+                        && ctx.hasCancellableDidiOrder()
+                        && !ctx.hasCancellableMcdOrder()) {
+                    yield Optional.empty();
+                }
+                yield Optional.of(RouteDecision.mcdonalds(intent.get()));
+            }
+            case BIND_ACCOUNT, BIND_COUPONS, POINTS_REDEEM ->
+                    Optional.of(RouteDecision.mcdonalds(intent.get()));
+            case ORDER -> Optional.empty();
+        };
+    }
 
-        if (userMessage != null && (userMessage.contains("绑定麦当劳") || userMessage.contains("绑定 mcd"))) {
-            return Optional.of(RouteDecision.mcdonalds(McDonaldsIntent.Type.BIND_ACCOUNT));
+    @Override
+    public Optional<RouteDecision> tryContinueFastRoute(String userMessage, RouteContext ctx) {
+        if (!SkillSessionOwnership.isMcdActive(ctx.mcdSessionState())) {
+            return Optional.empty();
         }
-
+        // LLM-First 方案 B：仅绑定硬格式
+        if (HardFormatContinue.matchesMcdonaldsBind(userMessage, ctx.mcdSessionState())) {
+            return Optional.of(RouteDecision.continueMcdonalds());
+        }
         return Optional.empty();
+    }
+
+    @Override
+    public List<SkillStepCard> stepCards(RouteContext ctx) {
+        if (!SkillSessionOwnership.isMcdActive(ctx.mcdSessionState())) {
+            return List.of();
+        }
+        McDonaldsSession.State state;
+        try {
+            state = McDonaldsSession.State.valueOf(ctx.mcdSessionState());
+        } catch (Exception e) {
+            return List.of();
+        }
+        return switch (state) {
+            case WAITING_BIND_PHONE -> List.of(new SkillStepCard(
+                    "mcdonalds", state.name(),
+                    "11 位手机号以发送验证码",
+                    List.of("13812345678"),
+                    List.of("快车", "取消叫车"),
+                    List.of("submit_phone")));
+            case WAITING_BIND_OTP -> List.of(new SkillStepCard(
+                    "mcdonalds", state.name(),
+                    "4–6 位短信验证码",
+                    List.of("123456"),
+                    List.of("取消", "快车"),
+                    List.of("submit_otp")));
+            case WAITING_BIND_TOKEN -> List.of(new SkillStepCard(
+                    "mcdonalds", state.name(),
+                    "粘贴 MCP Token",
+                    List.of(),
+                    List.of("快车"),
+                    List.of("submit_token")));
+            case WAITING_SCENE -> List.of(new SkillStepCard(
+                    "mcdonalds", state.name(),
+                    "选择外送或到店取餐，或取消点餐",
+                    List.of("外送", "到店", "到店取餐", "不点了"),
+                    List.of("快车", "确认上下车点"),
+                    List.of("choose_scene", "abort")));
+            case WAITING_ADDRESS, WAITING_STORE -> List.of(new SkillStepCard(
+                    "mcdonalds", state.name(),
+                    "选择地址/门店序号或说明，或取消点餐",
+                    List.of("1", "西湖", "取消点餐"),
+                    List.of("快车", "特惠快车"),
+                    List.of("choose_store", "abort")));
+            case WAITING_ITEMS -> List.of(new SkillStepCard(
+                    "mcdonalds", state.name(),
+                    "加购餐品、看菜单、说就这些结算，或取消本次点餐",
+                    List.of("可乐", "菜单", "就这些", "不点了", "取消点餐", "取消"),
+                    List.of("快车", "请选择车型", "确认叫车"),
+                    List.of("add_item", "checkout", "abort", "menu")));
+            case WAITING_ORDER_CONFIRM -> List.of(new SkillStepCard(
+                    "mcdonalds", state.name(),
+                    "确认下单或修改商品或取消",
+                    List.of("确认下单", "确认", "改成薯条", "取消"),
+                    List.of("快车"),
+                    List.of("confirm_order", "modify", "abort")));
+            case WAITING_PAYMENT -> List.of(new SkillStepCard(
+                    "mcdonalds", state.name(),
+                    "支付完成确认或取消订单",
+                    List.of("我已支付", "取消订单"),
+                    List.of("快车"),
+                    List.of("paid", "abort")));
+            default -> List.of();
+        };
     }
 
     @Override
@@ -98,11 +181,11 @@ public class McDonaldsRouteContributor implements SkillRouteContributor {
     @Override
     public String routingRulesSection() {
         return """
-                - mcdonalds：麦当劳点餐/领券/积分兑换/绑定（新意图，会话 IDLE 时）
-                - continue_mcdonalds：用户仍在继续麦当劳多轮（由 LLM 在进行中会话里判断）
-                - mcd_intent=query_order：查麦当劳订单/取消麦当劳订单（含「我的订单」「取消订单」，勿路由 didi）
-                - chat：普通问答、定时/新闻等与麦当劳无关的新话题；只读麦当劳查询走 mcdonalds_query
-                - 用户问麦当劳餐品价格且未在点餐流程中 → mcdonalds（强制 Skill 选店）
+                - mcdonalds：明确点餐/领券/积分兑换/绑定（会话 IDLE 时）
+                - continue_mcdonalds：仅当 LLM 判定用户在回答麦当劳当前 Step Card；绑定手机号/OTP/Token 可由硬格式规则 CONTINUE
+                - 多 Skill 时裸「取消」：优先取消点餐或追问，禁止误判为滴滴选车型
+                - mcd_intent=query_order：查/取消麦当劳订单
+                - chat：问优惠/活动等只读问题 → mcdonalds_query，禁止进点餐
                 - 用户正在滴滴流程时说「先点麦当劳」→ mcdonalds，且 clear_didi_session=false""";
     }
 

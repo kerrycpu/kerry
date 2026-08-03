@@ -322,7 +322,7 @@ Semaphore(500) 限流；CompletableFuture 链保证同用户串行
 | `agent.memory.long-term.embedding.api.key` | — | Embedding API Key |
 | `agent.memory.long-term.recall-limit` | 5 | Prompt 召回条数 |
 | `agent.reply.voice.max-chars` | 500 | 语音回复最大字数 |
-| `llm.text.model` | deepseek-chat | 文本模型 |
+| `llm.text.model` | deepseek-v4-flash | 文本模型（可开 `llm.text.enable-thinking`） |
 | `llm.vision.model` | qwen3.7-plus | 视觉模型 |
 | `train.enabled` | true | 火车票查询开关 |
 | `train.http.connect-timeout` | 3s | 12306 HTTP 连接超时 |

@@ -58,6 +58,16 @@ public record RouteDecision(
     }
 
     /**
+     * 进行中识别为新开打车：先清滴滴会话再 ENTER estimate。
+     *
+     * @return 路由决策
+     */
+    public static RouteDecision didiNewEstimate() {
+        return new RouteDecision(AgentRoute.DIDI, false, true, false,
+                DidiIntent.Type.ESTIMATE, null, "", "", "", "");
+    }
+
+    /**
      * 继续滴滴多轮（选车型 / 取消确认等）。
      *
      * @return 路由决策
@@ -77,6 +87,16 @@ public record RouteDecision(
     }
 
     /**
+     * 进行中识别为新开点餐/领券：先清麦当劳会话再 ENTER。
+     *
+     * @param intent 麦当劳子意图
+     * @return 路由决策
+     */
+    public static RouteDecision mcdonaldsNew(McDonaldsIntent.Type intent) {
+        return new RouteDecision(AgentRoute.MCDONALDS, false, false, true, null, intent, "", "", "", "");
+    }
+
+    /**
      * 继续麦当劳多轮。
      *
      * @return 路由决策
@@ -92,6 +112,33 @@ public record RouteDecision(
      */
     public static RouteDecision travel() {
         return new RouteDecision(AgentRoute.TRAVEL, false, false, false, null, null, "", "", "", "");
+    }
+
+    /**
+     * 进入旅游并清除麦当劳进行中会话（点餐中切换行程）。
+     *
+     * @return 路由决策
+     */
+    public static RouteDecision travelClearMcd() {
+        return new RouteDecision(AgentRoute.TRAVEL, false, false, true, null, null, "", "", "", "");
+    }
+
+    /**
+     * 进行中识别为新开出行规划：先清 travel pending 再 ENTER。
+     *
+     * @return 路由决策
+     */
+    public static RouteDecision travelNew() {
+        return new RouteDecision(AgentRoute.TRAVEL, true, false, false, null, null, "", "", "", "");
+    }
+
+    /**
+     * 继续旅游 Skill 多轮（补槽 / 确认）。
+     *
+     * @return 路由决策
+     */
+    public static RouteDecision continueTravel() {
+        return new RouteDecision(AgentRoute.CONTINUE_TRAVEL, false, false, false, null, null, "", "", "", "");
     }
 
     /**

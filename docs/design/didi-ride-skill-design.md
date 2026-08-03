@@ -89,6 +89,7 @@ AgentDispatcher.dispatch()
 | `IDLE` | 无进行中会话 | 默认 |
 | **`WAITING_LOCATION_CONFIRM`** | **已解析 POI，等待用户确认上下车点** | resolve 成功后 |
 | `WAITING_CAR_TYPE` | 估价完成，等待选车型 | estimate 成功后 |
+| `WAITING_ORDER_CONFIRM` | 已选车型，等待确认后下单 | 用户选定车型后 |
 | `WAITING_CANCEL_CONFIRM` | 待用户确认取消 | 用户说取消某单 |
 | `DONE` | 本轮结束 | create/cancel/list 完成后 |
 
@@ -108,7 +109,13 @@ WAITING_LOCATION_CONFIRM
   → [用户: 取消叫车] → 清除暂存 → DONE
 
 WAITING_CAR_TYPE
-  → [用户: 快车/专车/…] → create → DONE
+  → [用户: 快车/专车/…] → WAITING_ORDER_CONFIRM（展示确认卡片，不下单）
+
+WAITING_ORDER_CONFIRM
+  → [用户: 确认] → create → DONE
+  → [用户: 车型名] → 更新车型，再展示确认卡片
+  → [用户: 换车型/重选] → WAITING_CAR_TYPE
+  → [用户: 取消叫车] → 清除暂存 → DONE
 
 IDLE / DONE
   → [意图=cancel] → WAITING_CANCEL_CONFIRM
@@ -117,8 +124,9 @@ WAITING_CANCEL_CONFIRM
   → [用户: 取消] → DONE
 ```
 
-短句「快车」「专车」：**仅**在 `WAITING_CAR_TYPE` 时接管。  
-「确认」在 `WAITING_LOCATION_CONFIRM` 表示**确认上下车点**；在 `WAITING_CANCEL_CONFIRM` 表示**确认取消订单**（上下文由状态区分）。
+短句「快车」「专车」：在 `WAITING_CAR_TYPE` 进入确认；在 `WAITING_ORDER_CONFIRM` 更换车型。  
+「确认」在 `WAITING_LOCATION_CONFIRM` 表示确认上下车点；在 `WAITING_ORDER_CONFIRM` 表示确认下单；在 `WAITING_CANCEL_CONFIRM` 表示确认取消（上下文由状态区分）。  
+详见 [`didi-order-confirm-design.md`](didi-order-confirm-design.md)。
 
 ---
 

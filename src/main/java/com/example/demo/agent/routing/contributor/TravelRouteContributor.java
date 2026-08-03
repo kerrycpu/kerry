@@ -1,15 +1,16 @@
 package com.example.demo.agent.routing.contributor;
 
-import com.example.demo.agent.routing.AgentRoute;
+import com.example.demo.agent.ReplySender;
 import com.example.demo.agent.routing.RouteContext;
 import com.example.demo.agent.routing.RouteDecision;
+import com.example.demo.agent.routing.SkillStepCard;
 import com.example.demo.agent.skill.SkillExecutor;
 import com.example.demo.agent.skill.travel.TravelIntent;
-import com.example.demo.agent.ReplySender;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -40,13 +41,35 @@ public class TravelRouteContributor implements SkillRouteContributor {
         if (ctx.travelPending()) {
             return Optional.empty();
         }
+        // 安全负向快路：纯查票/点对点+日期 → chat，避免误进 Travel
         if (TravelIntent.isSingleMobilityQuery(userMessage)) {
             return Optional.of(RouteDecision.chat());
         }
-        if (TravelIntent.isTravelPlanningIntent(userMessage)) {
-            return Optional.of(RouteDecision.travel());
-        }
         return Optional.empty();
+    }
+
+    @Override
+    public Optional<RouteDecision> tryContinueFastRoute(String userMessage, RouteContext ctx) {
+        // LLM-First：旅游无硬格式例外
+        return Optional.empty();
+    }
+
+    @Override
+    public List<SkillStepCard> stepCards(RouteContext ctx) {
+        if (!ctx.travelPending()) {
+            return List.of();
+        }
+        String state = ctx.travelPendingState() == null ? "" : ctx.travelPendingState();
+        String waiting = ctx.travelPendingQuestion() == null || ctx.travelPendingQuestion().isBlank()
+                ? "回答旅游追问或确认/取消行程"
+                : ctx.travelPendingQuestion();
+        return List.of(new SkillStepCard(
+                "travel",
+                state.isBlank() ? "PENDING" : state,
+                waiting,
+                List.of("确认", "3天", "杭州出发", "取消"),
+                List.of("快车", "外送", "点个巨无霸"),
+                List.of("supplement", "confirm", "abort")));
     }
 
     @Override
@@ -60,8 +83,8 @@ public class TravelRouteContributor implements SkillRouteContributor {
     public String routingRulesSection() {
         return """
                 - chat：单纯查火车票/高铁/动车，或「A到B+日期」的交通查询（走 train_ticket Tool，不是 Skill）
-                - travel：多步行程规划/攻略/「出去玩」推荐（会话 IDLE 时）
-                - continue_travel：用户仍在回答旅游追问（由 LLM 在进行中会话里判断）
+                - travel：多步行程规划/攻略（会话无 pending 时）；宽泛「出去玩」勿轻易 ENTER
+                - continue_travel：仅当 LLM 判定用户在回答旅游 Step Card
                 - 反例：「杭州到广东 8 月 12 日高铁票」→ chat；「帮我规划去广东玩 3 天」→ travel""";
     }
 

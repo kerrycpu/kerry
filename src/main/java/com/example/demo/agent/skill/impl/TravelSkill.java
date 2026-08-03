@@ -5,17 +5,23 @@ import com.example.demo.agent.skill.SkillStep.StepImportance;
 import com.example.demo.agent.skill.travel.TravelIntent;
 import org.springframework.stereotype.Component;
 
+import java.io.IOException;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 
 /**
- * 出行旅游 Skill —— 天气 + 车票 + 攻略 + 景点/酒店/美食 + 路线。
+ * 出行旅游 Skill —— 菜单式按需查询（攻略/车票/天气等）。
  */
 @Component
 public class TravelSkill implements Skill {
 
     @Override
-    public String name() { return "travel"; }
+    public String name() {
+        return "travel";
+    }
 
     @Override
     public String description() {
@@ -30,118 +36,235 @@ public class TravelSkill implements Skill {
     @Override
     public SlotSchema slotSchema() {
         return new SlotSchema(List.of(
-                new SlotSchema.SlotDef("origin", "出发地", true),
-                new SlotSchema.SlotDef("destination", "目的地（不知道也可以，我们会推荐）", false),
-                new SlotSchema.SlotDef("city", "目的地所在行政城市（景区由 LLM 自动推断，如千岛湖→淳安）", false),
-                new SlotSchema.SlotDef("date", "出发日期（如2026-08-01）", false),
+                new SlotSchema.SlotDef("origin", "出发地", false),
+                new SlotSchema.SlotDef("destination", "目的地", false),
+                new SlotSchema.SlotDef("city", "城市", false),
+                new SlotSchema.SlotDef("date", "出发日期", false),
                 new SlotSchema.SlotDef("duration", "游玩天数", false),
-                new SlotSchema.SlotDef("budget", "预算（如穷游/2000以内/中等/豪华）", false),
-                new SlotSchema.SlotDef("preference", "旅游偏好（如自然风光/美食/历史文化/休闲度假/冒险户外）", false),
-                new SlotSchema.SlotDef("companion", "同行伙伴（如独自/情侣/朋友/亲子/父母）", false),
-                new SlotSchema.SlotDef("people", "人数", false)
+                new SlotSchema.SlotDef("budget", "预算", false),
+                new SlotSchema.SlotDef("preference", "偏好", false),
+                new SlotSchema.SlotDef("companion", "同行", false),
+                new SlotSchema.SlotDef("people", "人数", false),
+                new SlotSchema.SlotDef("capabilities", "需要的服务", false)
         ));
     }
 
     @Override
     public List<String> missingSlotsToAsk(SkillContext ctx) {
-        List<String> toAsk = new ArrayList<>();
-        if (ctx.slot("origin").isBlank()) {
-            toAsk.add("出发地");
-        }
+        TravelIntent.Mode mode = TravelIntent.detectMode(ctx.userMessage());
         boolean destUnknown = ctx.slot("destination").isBlank();
-        boolean planning = TravelIntent.isTravelPlanningIntent(ctx.userMessage());
+        List<String> toAsk = new ArrayList<>();
 
-        if (destUnknown) {
-            if (ctx.slot("budget").isBlank()) {
-                toAsk.add("预算（如穷游/2000以内/中等）");
+        return switch (mode) {
+            case GUIDE, PLAN -> {
+                // 有目的地就进菜单，不再追问出发地/日期
+                if (destUnknown) {
+                    toAsk.add("目的地");
+                }
+                yield toAsk;
             }
-            if (ctx.slot("preference").isBlank()) {
-                toAsk.add("偏好（自然/美食/文化/休闲）");
+            case EXPLORE -> {
+                if (ctx.slot("preference").isBlank() && ctx.slot("budget").isBlank()) {
+                    toAsk.add("偏好或预算");
+                }
+                yield toAsk;
             }
-            if (ctx.slot("date").isBlank()) {
-                toAsk.add("出发日期");
-            }
-            if (ctx.slot("duration").isBlank()) {
-                toAsk.add("游玩天数");
-            }
-            if (ctx.slot("companion").isBlank()) {
-                toAsk.add("同行伙伴（独自/情侣/亲子等）");
-            }
-        } else if (planning) {
-            if (ctx.slot("date").isBlank()) {
-                toAsk.add("出发日期");
-            }
-            if (ctx.slot("duration").isBlank() && TravelIntent.shouldAskDuration(ctx.userMessage())) {
-                toAsk.add("游玩天数");
+        };
+    }
+
+    @Override
+    public String buildConfirmMessage(SkillContext ctx) {
+        String dest = ctx.slot("destination");
+        String duration = ctx.slot("duration");
+        StringBuilder sb = new StringBuilder("已了解");
+        if (!dest.isBlank()) {
+            sb.append("：").append(dest);
+        }
+        if (!duration.isBlank()) {
+            sb.append(" · ").append(duration);
+            if (!duration.contains("天") && !duration.contains("日")) {
+                sb.append("天");
             }
         }
-        return toAsk;
+        sb.append("""
+
+                你需要我帮你做什么？直接回复即可：
+                1. 攻略行程
+                2. 查天气
+                3. 查车票
+                4. 景点 / 酒店 / 美食
+                5. 全都要
+
+                也可直接说，例如「先看攻略和天气」。""");
+        return sb.toString();
+    }
+
+    @Override
+    public ConfirmPhaseResult onConfirmPhaseMessage(SkillContext ctx, String message) {
+        if (message == null || message.isBlank()) {
+            return ConfirmPhaseResult.PASS;
+        }
+        String trimmed = message.trim();
+
+        // 已选定服务、缺出发地：本句当作出发地
+        if (!ctx.slot("capabilities").isBlank()
+                && needsOrigin(ctx.slot("capabilities"))
+                && ctx.slot("origin").isBlank()) {
+            if (trimmed.length() >= 2 && trimmed.length() <= 40
+                    && !parseCapabilities(trimmed).contains("guide")) {
+                ctx.putSlot("origin", trimmed);
+                return ConfirmPhaseResult.EXECUTE;
+            }
+            try {
+                if (ctx.sender() != null) {
+                    ctx.sender().sendText(ctx.userId(), "查车票需要出发地，你从哪出发？");
+                }
+            } catch (IOException ignored) {
+                // ignore
+            }
+            return ConfirmPhaseResult.HANDLED;
+        }
+
+        Set<String> caps = parseCapabilities(trimmed);
+        if (caps.isEmpty()) {
+            return ConfirmPhaseResult.PASS;
+        }
+        ctx.putSlot("capabilities", String.join(",", caps));
+
+        if (needsOrigin(String.join(",", caps)) && ctx.slot("origin").isBlank()) {
+            try {
+                if (ctx.sender() != null) {
+                    ctx.sender().sendText(ctx.userId(), "查车票需要出发地，你从哪出发？");
+                }
+            } catch (IOException ignored) {
+                // ignore
+            }
+            return ConfirmPhaseResult.HANDLED;
+        }
+        return ConfirmPhaseResult.EXECUTE;
     }
 
     @Override
     public List<SkillStep> steps(SkillContext ctx) {
         List<SkillStep> steps = new ArrayList<>();
         boolean hasDest = !ctx.slot("destination").isBlank();
+        Set<String> caps = parseCapabilities(ctx.slot("capabilities"));
+        if (caps.isEmpty()) {
+            // 未选菜单时：GUIDE 默认攻略；否则全套
+            TravelIntent.Mode mode = TravelIntent.detectMode(ctx.userMessage());
+            if (mode == TravelIntent.Mode.GUIDE) {
+                caps = Set.of("guide", "poi", "weather");
+            } else if (mode == TravelIntent.Mode.EXPLORE) {
+                caps = Set.of("recommend");
+            } else {
+                caps = Set.of("all");
+            }
+        }
+        boolean all = caps.contains("all");
 
-        // 1. 没目的地 → 根据偏好推荐
-        if (!hasDest) {
+        if (!hasDest && (all || caps.contains("recommend"))) {
             steps.add(new SkillStep("目的地推荐", "llm",
                     buildRecommendPrompt(ctx),
                     StepImportance.REQUIRED));
         }
 
-        // 2. 查车票（参数不全由 LLM 中控决定跳过或反问）
-        steps.add(new SkillStep("查车票", "train_ticket",
-                "{\"from\":\"{train_from}\",\"to\":\"{train_to}\",\"date\":\"{slots.date}\",\"train_type\":\"GD\",\"limit\":8}",
-                StepImportance.OPTIONAL));
-
-        // 3. 搜攻略
-        steps.add(new SkillStep("搜攻略", "web_search",
-                "{\"query\":\"{slots.destination} 旅游攻略\"}",
-                StepImportance.OPTIONAL));
-
-        // 4. 搜景点（常在此步推断 city，如庐山→九江）
-        steps.add(new SkillStep("搜景点", "amap",
-                "{\"action\":\"search\",\"keywords\":\"旅游景点\",\"city\":\"{slots.destination}\"}",
-                StepImportance.OPTIONAL));
-
-        // 5. 查天气（放在景点之后，优先用 city 槽位；景区无 city 时由中控 FILL）
-        if (hasDest) {
+        if (all || caps.contains("ticket")) {
+            steps.add(new SkillStep("查车票", "train_ticket",
+                    "{\"from\":\"{train_from}\",\"to\":\"{train_to}\",\"date\":\"{slots.date}\",\"train_type\":\"GD\",\"limit\":8}",
+                    StepImportance.OPTIONAL));
+        }
+        if (all || caps.contains("guide")) {
+            String dest = hasDest ? "{slots.destination}" : "旅游";
+            steps.add(new SkillStep("搜攻略", "web_search",
+                    "{\"query\":\"" + dest + " 旅游攻略\"}",
+                    StepImportance.OPTIONAL));
+        }
+        if (all || caps.contains("poi")) {
+            steps.add(new SkillStep("搜景点", "amap",
+                    "{\"action\":\"search\",\"keywords\":\"旅游景点\",\"city\":\"{slots.destination}\"}",
+                    StepImportance.OPTIONAL));
+        }
+        if (hasDest && (all || caps.contains("weather"))) {
             steps.add(new SkillStep("查天气", "weather",
                     "{\"city\":\"{weather_city}\"}",
                     StepImportance.OPTIONAL));
         }
-
-        // 6. 搜酒店
-        steps.add(new SkillStep("搜酒店", "amap",
-                "{\"action\":\"search\",\"keywords\":\"酒店\",\"city\":\"{slots.destination}\"}",
-                StepImportance.OPTIONAL));
-
-        // 7. 搜美食
-        steps.add(new SkillStep("搜美食", "amap",
-                "{\"action\":\"search\",\"keywords\":\"美食\",\"city\":\"{slots.destination}\"}",
-                StepImportance.OPTIONAL));
-
-        // 8. 路线规划
-        steps.add(new SkillStep("路线规划", "amap",
-                "{\"action\":\"route\",\"origin\":\"{slots.origin}\",\"destination\":\"{slots.destination}\"}",
-                StepImportance.OPTIONAL));
-
+        if (all || caps.contains("hotel")) {
+            steps.add(new SkillStep("搜酒店", "amap",
+                    "{\"action\":\"search\",\"keywords\":\"酒店\",\"city\":\"{slots.destination}\"}",
+                    StepImportance.OPTIONAL));
+        }
+        if (all || caps.contains("food")) {
+            steps.add(new SkillStep("搜美食", "amap",
+                    "{\"action\":\"search\",\"keywords\":\"美食\",\"city\":\"{slots.destination}\"}",
+                    StepImportance.OPTIONAL));
+        }
+        if (all || caps.contains("route")) {
+            steps.add(new SkillStep("路线规划", "amap",
+                    "{\"action\":\"route\",\"origin\":\"{slots.origin}\",\"destination\":\"{slots.destination}\"}",
+                    StepImportance.OPTIONAL));
+        }
         return steps;
+    }
+
+    /**
+     * 解析用户菜单选择。
+     *
+     * @param message 用户消息
+     * @return 能力集合；无法识别时为空
+     */
+    static Set<String> parseCapabilities(String message) {
+        if (message == null || message.isBlank()) {
+            return Set.of();
+        }
+        String m = message.trim().toLowerCase(Locale.ROOT);
+        Set<String> caps = new LinkedHashSet<>();
+        if (m.equals("5") || m.contains("全都要") || m.contains("全部") || m.contains("都要")
+                || m.equals("确认") || m.equals("好的") || m.equals("可以")) {
+            caps.add("all");
+            return caps;
+        }
+        if (m.equals("1") || m.contains("攻略") || m.contains("行程")) {
+            caps.add("guide");
+        }
+        if (m.equals("2") || m.contains("天气")) {
+            caps.add("weather");
+        }
+        if (m.equals("3") || m.contains("车票") || m.contains("高铁") || m.contains("火车")) {
+            caps.add("ticket");
+        }
+        if (m.equals("4") || m.contains("景点") || m.contains("酒店") || m.contains("美食")) {
+            caps.add("poi");
+            if (m.contains("酒店") || m.equals("4")) {
+                caps.add("hotel");
+            }
+            if (m.contains("美食") || m.equals("4")) {
+                caps.add("food");
+            }
+        }
+        return caps;
+    }
+
+    private static boolean needsOrigin(String capabilitiesCsv) {
+        if (capabilitiesCsv == null) {
+            return false;
+        }
+        return capabilitiesCsv.contains("ticket")
+                || capabilitiesCsv.contains("route")
+                || capabilitiesCsv.contains("all");
     }
 
     private String buildRecommendPrompt(SkillContext ctx) {
         StringBuilder sb = new StringBuilder();
-        sb.append("用户想出去玩但没有具体目的地。请先问一句「你心里有没有特别想去的地方？有的话告诉我，我帮你详细规划」，");
-        sb.append("然后再根据以下信息推荐3-4个国内目的地：\n");
-        sb.append("- 偏好: ").append(ctx.slot("preference").isBlank() ? "不限" : ctx.slot("preference")).append("\n");
-        sb.append("- 预算: ").append(ctx.slot("budget").isBlank() ? "不限" : ctx.slot("budget")).append("\n");
-        sb.append("- 同行: ").append(ctx.slot("companion").isBlank() ? "不限" : ctx.slot("companion")).append("\n");
-        sb.append("- 日期: ").append(ctx.slot("date").isBlank() ? "未定" : ctx.slot("date")).append("\n");
-        sb.append("- 出发地: ").append(ctx.slot("origin").isBlank() ? "未定" : ctx.slot("origin")).append("\n");
-        sb.append("- 时长: ").append(ctx.slot("duration").isBlank() ? "未定" : ctx.slot("duration") + "天").append("\n");
-        sb.append("\n要求：每个推荐目的地一行，包含「地点名 — 特色亮点 — 大概费用」。末尾再问一句「想去哪个？或者有其他想法也可以告诉我」。");
+        sb.append("用户想出去玩但没有具体目的地。请根据以下信息推荐3-4个国内目的地：\n");
+        sb.append("- 偏好: ").append(blankToUnlimited(ctx.slot("preference"))).append("\n");
+        sb.append("- 预算: ").append(blankToUnlimited(ctx.slot("budget"))).append("\n");
+        sb.append("\n每个推荐一行：「地点名 — 特色 — 大概费用」。末尾问想去哪个。");
         return sb.toString();
+    }
+
+    private static String blankToUnlimited(String value) {
+        return value == null || value.isBlank() ? "不限" : value;
     }
 
     @Override
@@ -151,22 +274,10 @@ public class TravelSkill implements Skill {
                 .anyMatch(r -> "目的地推荐".equals(r.stepName()) && r.success());
 
         StringBuilder sb = new StringBuilder();
-        sb.append("你是柯政，一个出行规划助手。\n\n");
-
-        if (hasRecommendation && !hasDest) {
-            // 推荐模式：只有目的地推荐，没有后续查询
-            sb.append("用户还不知道去哪里，你已经给出了目的地推荐。请按以下格式回复：\n\n");
-            sb.append("【目的地推荐】\n");
-            sb.append("- 列出推荐的目的地（直接引用查询结果）\n");
-            sb.append("- 每行一个，含推荐理由\n\n");
-            sb.append("【下一步】\n");
-            sb.append("- 请用户选择一个目的地，选择后你会继续做详细规划（天气、车票、攻略、景点等）\n\n");
-            sb.append("=== 查询结果 ===\n");
-        } else {
-            // 规划模式：有目的地，完整出行方案
-            sb.append("用户需求：").append(ctx.userMessage()).append("\n\n");
-            sb.append("=== 查询结果 ===\n");
-        }
+        sb.append("你是柯政，一个出行助手。根据查询结果简洁回答用户所选服务，不要编造。\n\n");
+        sb.append("用户原话：").append(ctx.userMessage()).append("\n");
+        sb.append("已选服务：").append(ctx.slot("capabilities")).append("\n\n");
+        sb.append("=== 查询结果 ===\n");
 
         for (SkillContext.StepResult r : ctx.stepResults()) {
             sb.append("\n【").append(r.stepName()).append("】");
@@ -177,18 +288,11 @@ public class TravelSkill implements Skill {
             }
         }
 
-        if (!hasRecommendation || hasDest) {
-            sb.append("\n=== 回复格式要求 ===\n");
-            sb.append("请严格按以下格式，整体简洁：\n\n");
-            sb.append("【行程概览】一句话概括\n\n");
-            sb.append("【交通】条目列表，未查到写「建议12306确认」\n\n");
-            sb.append("【天气】温度 + 一句穿衣提醒\n\n");
-            sb.append("【行程建议】短时间线 5-8 条，格式「上午 景点 — 说明」\n\n");
-            sb.append("【美食】2-3 个已查到的，附位置\n\n");
-            sb.append("【温馨提示】2-3 条实用提醒\n\n");
-            sb.append("格式规则：不用表格，每段间空一行，总回复≤400字，未获取的标注「暂未查到」不要编造\n");
+        if (hasRecommendation && !hasDest) {
+            sb.append("\n请列出推荐目的地，请用户选一个。\n");
+        } else {
+            sb.append("\n按用户需要的服务组织回复，总字数≤400，未查到的写「暂未查到」。\n");
         }
-
         return sb.toString();
     }
 }

@@ -40,6 +40,7 @@ public class HelpHandler implements MessageHandler {
                 version    - 版本信息
                 status     - 运行状态
                 清空记忆   - 清除对话/工作/长期记忆与知识库（测试用）
+                绑定 <码>  - 确认桌面客户端绑定（扫码后发送）
                 voice      - 切换音色 (例: voice 女声 / voice reset)
                 也可直接说：北京天气、用童声自我介绍、有什么 tool 能用
                 testilink  - 测试 ilink 联通""");

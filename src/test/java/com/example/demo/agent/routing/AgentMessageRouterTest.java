@@ -3,7 +3,7 @@ package com.example.demo.agent.routing;
 import com.example.demo.agent.llm.LlmClient;
 import com.example.demo.agent.llm.LlmClient.LlmResponse;
 import com.example.demo.agent.memory.ContextMemory;
-import com.example.demo.agent.memory.McDonaldsUserBindingStore;
+import com.example.demo.agent.memory.DidiOrderRecord;
 import com.example.demo.agent.memory.McDonaldsUserBindingStore;
 import com.example.demo.agent.routing.contributor.DidiRouteContributor;
 import com.example.demo.agent.routing.contributor.McDonaldsRouteContributor;
@@ -30,15 +30,15 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.*;
 
+/**
+ * LLM-First 路由：active 时仅硬格式不调 LLM；语义 CONTINUE/SWITCH 依赖 mock LLM。
+ */
 class AgentMessageRouterTest {
 
     private LlmClient llmClient;
     private DidiRideSessionStore didiSessionStore;
     private McDonaldsSessionStore mcdSessionStore;
     private SkillExecutor skillExecutor;
-    private DidiSkillExecutor didiSkillExecutor;
-    private McDonaldsSkillExecutor mcdSkillExecutor;
-    private McDonaldsUserBindingStore mcdBindingStore;
     private ContextMemory contextMemory;
     private AgentMessageRouter router;
 
@@ -48,20 +48,25 @@ class AgentMessageRouterTest {
         Clock clock = Clock.fixed(Instant.parse("2026-07-30T06:00:00Z"), ZoneId.of("Asia/Shanghai"));
         didiSessionStore = new DidiRideSessionStore(clock, java.time.Duration.ofHours(2));
         mcdSessionStore = new McDonaldsSessionStore(clock, java.time.Duration.ofHours(2));
-        mcdBindingStore = mock(McDonaldsUserBindingStore.class);
+        McDonaldsUserBindingStore mcdBindingStore = mock(McDonaldsUserBindingStore.class);
         when(mcdBindingStore.isBound(anyString())).thenReturn(true);
         contextMemory = new ContextMemory(clock, java.time.Duration.ofHours(2), 1000);
         skillExecutor = mock(SkillExecutor.class);
-        didiSkillExecutor = mock(DidiSkillExecutor.class);
-        mcdSkillExecutor = mock(McDonaldsSkillExecutor.class);
+        DidiSkillExecutor didiSkillExecutor = mock(DidiSkillExecutor.class);
+        McDonaldsSkillExecutor mcdSkillExecutor = mock(McDonaldsSkillExecutor.class);
 
-        DidiRouteContributor didiContributor = new DidiRouteContributor(didiSessionStore, didiSkillExecutor);
+        DidiRouteContributor didiContributor = new DidiRouteContributor(
+                didiSessionStore, didiSkillExecutor, contextMemory);
         TravelRouteContributor travelContributor = new TravelRouteContributor(skillExecutor);
         McDonaldsRouteContributor mcdContributor = new McDonaldsRouteContributor(
                 mcdSessionStore, mcdSkillExecutor, mcdBindingStore, contextMemory);
 
         router = new AgentMessageRouter(llmClient, new ObjectMapper(),
-                List.of(didiContributor, travelContributor, mcdContributor));
+                List.of(mcdContributor, travelContributor, didiContributor));
+    }
+
+    private void stubLlm(String json) {
+        when(llmClient.call(anyString())).thenReturn(LlmResponse.text(json));
     }
 
     @Test
@@ -71,28 +76,33 @@ class AgentMessageRouterTest {
                         SkillContext.State.WAITING_SUPPLEMENT,
                         "请告诉我出发地",
                         "travel")));
-        when(llmClient.call(anyString())).thenReturn(LlmResponse.text("""
+        stubLlm("""
                 {"route":"chat","clear_travel_pending":true,"clear_didi_session":false,
-                "didi_intent":"none","mcd_intent":"none","origin":"","destination":"","city":"","order_id":""}"""));
+                "didi_intent":"none","mcd_intent":"none","origin":"","destination":"","city":"","order_id":""}""");
 
         RouteDecision decision = router.route("u1", "今天天气怎么样");
 
         assertEquals(AgentRoute.CHAT, decision.route());
         assertTrue(decision.clearTravelPending());
+        verify(llmClient).call(anyString());
     }
 
     @Test
-    void route_numericDuringMcdStoreSelection_continuesWithoutLlm() {
+    void route_numericDuringMcdStoreSelection_continuesViaLlm() {
         when(skillExecutor.getPendingSnapshot("u1")).thenReturn(Optional.empty());
         mcdSessionStore.save("u1", new McDonaldsSession(
                 McDonaldsSession.State.WAITING_STORE,
                 "ORDER", "", 1, "", "", "",
                 "[]", "", "", "", System.currentTimeMillis()));
+        stubLlm("""
+                {"route":"continue_mcdonalds","clear_travel_pending":false,"clear_didi_session":false,
+                "clear_mcd_session":false,"didi_intent":"none","mcd_intent":"none",
+                "origin":"","destination":"","city":"","order_id":""}""");
 
         RouteDecision decision = router.route("u1", "1");
 
         assertEquals(AgentRoute.CONTINUE_MCDONALDS, decision.route());
-        verifyNoInteractions(llmClient);
+        verify(llmClient).call(anyString());
     }
 
     @Test
@@ -110,11 +120,25 @@ class AgentMessageRouterTest {
     }
 
     @Test
+    void route_otpDuringMcdBind_continuesWithoutLlm() {
+        when(skillExecutor.getPendingSnapshot("u1")).thenReturn(Optional.empty());
+        mcdSessionStore.save("u1", new McDonaldsSession(
+                McDonaldsSession.State.WAITING_BIND_OTP,
+                "BIND", "", 0, "", "", "",
+                "[]", "", "", "", System.currentTimeMillis()));
+
+        RouteDecision decision = router.route("u1", "123456");
+
+        assertEquals(AgentRoute.CONTINUE_MCDONALDS, decision.route());
+        verifyNoInteractions(llmClient);
+    }
+
+    @Test
     void route_didiListOrders() {
         when(skillExecutor.getPendingSnapshot("u1")).thenReturn(Optional.empty());
-        when(llmClient.call(anyString())).thenReturn(LlmResponse.text("""
+        stubLlm("""
                 {"route":"didi","clear_travel_pending":false,"clear_didi_session":false,
-                "didi_intent":"list_orders","mcd_intent":"none","origin":"","destination":"","city":"","order_id":""}"""));
+                "didi_intent":"list_orders","mcd_intent":"none","origin":"","destination":"","city":"","order_id":""}""");
 
         RouteDecision decision = router.route("u1", "现在滴滴有没有叫车订单");
 
@@ -156,15 +180,75 @@ class AgentMessageRouterTest {
     }
 
     @Test
-    void route_waitingLocationConfirm_usesLlmForIntent() {
+    void route_didiTyposCancel_doesNotEnterMcdonalds() {
+        when(skillExecutor.getPendingSnapshot("u1")).thenReturn(Optional.empty());
+
+        RouteDecision decision = router.route("u1", "嘀嘀打车取消订单");
+
+        assertEquals(AgentRoute.DIDI, decision.route());
+        assertEquals(com.example.demo.agent.skill.didi.DidiIntent.Type.CANCEL, decision.didiIntent());
+        verifyNoInteractions(llmClient);
+    }
+
+    @Test
+    void route_mcdActive_travelIntent_switchesToTravelViaLlm() {
+        when(skillExecutor.getPendingSnapshot("u1")).thenReturn(Optional.empty());
+        mcdSessionStore.save("u1", new McDonaldsSession(
+                McDonaldsSession.State.WAITING_SCENE,
+                "ORDER", "", 1, "", "", "",
+                "[]", "", "", "", System.currentTimeMillis()));
+        stubLlm("""
+                {"route":"travel","clear_travel_pending":false,"clear_didi_session":false,
+                "clear_mcd_session":true,"didi_intent":"none","mcd_intent":"none",
+                "origin":"","destination":"","city":"","order_id":""}""");
+
+        RouteDecision decision = router.route("u1", "国庆北京5天行程");
+
+        assertEquals(AgentRoute.TRAVEL, decision.route());
+        assertTrue(decision.clearMcdSession());
+        verify(llmClient).call(anyString());
+    }
+
+    @Test
+    void route_didiWaitingRouteSlots_continuesOnShortPlaceViaLlm() {
+        when(skillExecutor.getPendingSnapshot("u1")).thenReturn(Optional.empty());
+        didiSessionStore.save("u1", new com.example.demo.agent.skill.didi.DidiRideSession(
+                com.example.demo.agent.skill.didi.DidiRideSession.State.WAITING_ROUTE_SLOTS,
+                "", "北京", "", "", "", "", System.currentTimeMillis()));
+        stubLlm("""
+                {"route":"continue_didi","clear_travel_pending":false,"clear_didi_session":false,
+                "clear_mcd_session":false,"didi_intent":"none","mcd_intent":"none",
+                "origin":"","destination":"","city":"","order_id":""}""");
+
+        RouteDecision decision = router.route("u1", "杭州东");
+
+        assertEquals(AgentRoute.CONTINUE_DIDI, decision.route());
+        verify(llmClient).call(anyString());
+    }
+
+    @Test
+    void route_bareCancel_routesToDidiWhenRecentDidiOrder() {
+        when(skillExecutor.getPendingSnapshot("u1")).thenReturn(Optional.empty());
+        contextMemory.saveDidiOrder("u1", new DidiOrderRecord(
+                "Cw00Xwfi0CwZQS", "城站", "萧山机场", "快车", "已下单"));
+
+        RouteDecision decision = router.route("u1", "取消订单");
+
+        assertEquals(AgentRoute.DIDI, decision.route());
+        assertEquals(com.example.demo.agent.skill.didi.DidiIntent.Type.CANCEL, decision.didiIntent());
+        verifyNoInteractions(llmClient);
+    }
+
+    @Test
+    void route_waitingLocationConfirm_continuesViaLlm() {
         when(skillExecutor.getPendingSnapshot("u1")).thenReturn(Optional.empty());
         didiSessionStore.save("u1", new com.example.demo.agent.skill.didi.DidiRideSession(
                 com.example.demo.agent.skill.didi.DidiRideSession.State.WAITING_LOCATION_CONFIRM,
                 "A", "B", "杭州", "", "", "", System.currentTimeMillis()));
-        when(llmClient.call(anyString())).thenReturn(LlmResponse.text("""
+        stubLlm("""
                 {"route":"continue_didi","clear_travel_pending":false,"clear_didi_session":false,
                 "clear_mcd_session":false,"didi_intent":"none","mcd_intent":"none",
-                "origin":"","destination":"","city":"","order_id":""}"""));
+                "origin":"","destination":"","city":"","order_id":""}""");
 
         RouteDecision decision = router.route("u1", "确认");
 
@@ -173,26 +257,141 @@ class AgentMessageRouterTest {
     }
 
     @Test
-    void route_waitingCarType_continuesViaFastPath() {
+    void route_waitingLocationConfirm_mcdOrderSwitchesViaLlm() {
+        when(skillExecutor.getPendingSnapshot("u1")).thenReturn(Optional.empty());
+        didiSessionStore.save("u1", new com.example.demo.agent.skill.didi.DidiRideSession(
+                com.example.demo.agent.skill.didi.DidiRideSession.State.WAITING_LOCATION_CONFIRM,
+                "杭州东", "杭州西", "杭州", "", "", "", System.currentTimeMillis()));
+        stubLlm("""
+                {"route":"mcdonalds","clear_travel_pending":false,"clear_didi_session":false,
+                "clear_mcd_session":false,"didi_intent":"none","mcd_intent":"order",
+                "origin":"","destination":"","city":"","order_id":""}""");
+
+        RouteDecision decision = router.route("u1", "点个麦辣鸡腿堡");
+
+        assertEquals(AgentRoute.MCDONALDS, decision.route());
+        assertEquals(McDonaldsIntent.Type.ORDER, decision.mcdIntent());
+        assertFalse(decision.clearDidiSession());
+        verify(llmClient).call(anyString());
+    }
+
+    @Test
+    void route_waitingLocationConfirm_newRideClearsAndEntersViaLlm() {
+        when(skillExecutor.getPendingSnapshot("u1")).thenReturn(Optional.empty());
+        didiSessionStore.save("u1", new com.example.demo.agent.skill.didi.DidiRideSession(
+                com.example.demo.agent.skill.didi.DidiRideSession.State.WAITING_LOCATION_CONFIRM,
+                "西湖", "杭州东站", "杭州", "", "", "", System.currentTimeMillis()));
+        stubLlm("""
+                {"route":"didi","clear_travel_pending":false,"clear_didi_session":true,
+                "clear_mcd_session":false,"didi_intent":"estimate","mcd_intent":"none",
+                "origin":"","destination":"","city":"","order_id":""}""");
+
+        RouteDecision decision = router.route("u1", "帮我叫个车去机场");
+
+        assertEquals(AgentRoute.DIDI, decision.route());
+        assertTrue(decision.clearDidiSession());
+        assertEquals(com.example.demo.agent.skill.didi.DidiIntent.Type.ESTIMATE, decision.didiIntent());
+        verify(llmClient).call(anyString());
+    }
+
+    @Test
+    void route_estimateLimited_restartRideIsNewFlowViaLlm() {
+        when(skillExecutor.getPendingSnapshot("u1")).thenReturn(Optional.empty());
+        didiSessionStore.save("u1", new com.example.demo.agent.skill.didi.DidiRideSession(
+                com.example.demo.agent.skill.didi.DidiRideSession.State.ESTIMATE_LIMITED,
+                "杭州东站", "上海虹桥", "杭州", "", "", "", System.currentTimeMillis()));
+        stubLlm("""
+                {"route":"didi","clear_travel_pending":false,"clear_didi_session":true,
+                "clear_mcd_session":false,"didi_intent":"estimate","mcd_intent":"none",
+                "origin":"","destination":"","city":"","order_id":""}""");
+
+        RouteDecision decision = router.route("u1", "重新打车，西湖到城站");
+
+        assertEquals(AgentRoute.DIDI, decision.route());
+        assertTrue(decision.clearDidiSession());
+        verify(llmClient).call(anyString());
+    }
+
+    @Test
+    void route_estimateLimited_metaQuestionContinuesViaLlm() {
+        when(skillExecutor.getPendingSnapshot("u1")).thenReturn(Optional.empty());
+        didiSessionStore.save("u1", new com.example.demo.agent.skill.didi.DidiRideSession(
+                com.example.demo.agent.skill.didi.DidiRideSession.State.ESTIMATE_LIMITED,
+                "杭州东站", "上海虹桥", "杭州", "", "", "", System.currentTimeMillis()));
+        stubLlm("""
+                {"route":"continue_didi","clear_travel_pending":false,"clear_didi_session":false,
+                "clear_mcd_session":false,"didi_intent":"none","mcd_intent":"none",
+                "origin":"","destination":"","city":"","order_id":""}""");
+
+        RouteDecision decision = router.route("u1", "没有车型选择吗");
+
+        assertEquals(AgentRoute.CONTINUE_DIDI, decision.route());
+        verify(llmClient).call(anyString());
+    }
+
+    @Test
+    void route_estimateLimited_kuaiCheContinuesViaLlm() {
+        when(skillExecutor.getPendingSnapshot("u1")).thenReturn(Optional.empty());
+        didiSessionStore.save("u1", new com.example.demo.agent.skill.didi.DidiRideSession(
+                com.example.demo.agent.skill.didi.DidiRideSession.State.ESTIMATE_LIMITED,
+                "杭州东站", "上海虹桥", "杭州", "", "", "", System.currentTimeMillis()));
+        stubLlm("""
+                {"route":"continue_didi","clear_travel_pending":false,"clear_didi_session":false,
+                "clear_mcd_session":false,"didi_intent":"select_car","mcd_intent":"none",
+                "origin":"","destination":"","city":"","order_id":""}""");
+
+        RouteDecision decision = router.route("u1", "快车");
+
+        assertEquals(AgentRoute.CONTINUE_DIDI, decision.route());
+        verify(llmClient).call(anyString());
+    }
+
+    @Test
+    void route_didiDone_notTreatedAsActive() {
+        when(skillExecutor.getPendingSnapshot("u1")).thenReturn(Optional.empty());
+        didiSessionStore.save("u1", new com.example.demo.agent.skill.didi.DidiRideSession(
+                com.example.demo.agent.skill.didi.DidiRideSession.State.DONE,
+                "A", "B", "杭州", "", "", "", System.currentTimeMillis()));
+        stubLlm("""
+                {"route":"chat","clear_travel_pending":false,"clear_didi_session":false,
+                "clear_mcd_session":false,"didi_intent":"none","mcd_intent":"none",
+                "origin":"","destination":"","city":"","order_id":""}""");
+
+        RouteDecision decision = router.route("u1", "今天天气怎么样");
+
+        assertEquals(AgentRoute.CHAT, decision.route());
+        verify(llmClient).call(anyString());
+    }
+
+    @Test
+    void route_waitingCarType_continuesViaLlm() {
         when(skillExecutor.getPendingSnapshot("u1")).thenReturn(Optional.empty());
         didiSessionStore.save("u1", new com.example.demo.agent.skill.didi.DidiRideSession(
                 com.example.demo.agent.skill.didi.DidiRideSession.State.WAITING_CAR_TYPE,
                 "A", "B", "杭州", "", "", "", System.currentTimeMillis()));
+        stubLlm("""
+                {"route":"continue_didi","clear_travel_pending":false,"clear_didi_session":false,
+                "clear_mcd_session":false,"didi_intent":"select_car","mcd_intent":"none",
+                "origin":"","destination":"","city":"","order_id":""}""");
 
         RouteDecision decision = router.route("u1", "特惠快车");
 
         assertEquals(AgentRoute.CONTINUE_DIDI, decision.route());
-        verifyNoInteractions(llmClient);
+        verify(llmClient).call(anyString());
     }
 
     @Test
-    void route_mcdOrder_usesFastPath() {
+    void route_mcdOrder_usesLlmWhenIdle() {
         when(skillExecutor.getPendingSnapshot("u1")).thenReturn(Optional.empty());
+        stubLlm("""
+                {"route":"mcdonalds","clear_travel_pending":false,"clear_didi_session":false,
+                "clear_mcd_session":false,"didi_intent":"none","mcd_intent":"order",
+                "origin":"","destination":"","city":"","order_id":""}""");
 
         RouteDecision decision = router.route("u1", "帮我点一个麦辣鸡腿堡套餐");
 
         assertEquals(AgentRoute.MCDONALDS, decision.route());
-        verifyNoInteractions(llmClient);
+        verify(llmClient).call(anyString());
     }
 
     @Test
@@ -206,17 +405,70 @@ class AgentMessageRouterTest {
     }
 
     @Test
-    void route_menuDuringMcdOrdering_continuesViaFastPath() {
+    void route_mcdPromoInquiry_usesChatFastPath() {
+        when(skillExecutor.getPendingSnapshot("u1")).thenReturn(Optional.empty());
+
+        RouteDecision decision = router.route("u1", "麦当劳有什么优惠");
+
+        assertEquals(AgentRoute.CHAT, decision.route());
+        verifyNoInteractions(llmClient);
+    }
+
+    @Test
+    void route_mcdWaitingScene_restartOrderIsNewFlowViaLlm() {
+        when(skillExecutor.getPendingSnapshot("u1")).thenReturn(Optional.empty());
+        mcdSessionStore.save("u1", new McDonaldsSession(
+                McDonaldsSession.State.WAITING_SCENE,
+                "ORDER", "", 0, "", "", "",
+                "{}", "", "", "", System.currentTimeMillis()));
+        stubLlm("""
+                {"route":"mcdonalds","clear_travel_pending":false,"clear_didi_session":false,
+                "clear_mcd_session":true,"didi_intent":"none","mcd_intent":"order",
+                "origin":"","destination":"","city":"","order_id":""}""");
+
+        RouteDecision decision = router.route("u1", "重新点一份巨无霸");
+
+        assertEquals(AgentRoute.MCDONALDS, decision.route());
+        assertTrue(decision.clearMcdSession());
+        assertEquals(McDonaldsIntent.Type.ORDER, decision.mcdIntent());
+        verify(llmClient).call(anyString());
+    }
+
+    @Test
+    void route_travelPending_newPlanClearsAndEntersViaLlm() {
+        when(skillExecutor.getPendingSnapshot("u1")).thenReturn(Optional.of(
+                new SkillExecutor.PendingSnapshot(
+                        SkillContext.State.WAITING_CONFIRMATION,
+                        "请确认行程",
+                        "travel")));
+        stubLlm("""
+                {"route":"travel","clear_travel_pending":true,"clear_didi_session":false,
+                "clear_mcd_session":false,"didi_intent":"none","mcd_intent":"none",
+                "origin":"","destination":"","city":"","order_id":""}""");
+
+        RouteDecision decision = router.route("u1", "改成规划去上海玩三天");
+
+        assertEquals(AgentRoute.TRAVEL, decision.route());
+        assertTrue(decision.clearTravelPending());
+        verify(llmClient).call(anyString());
+    }
+
+    @Test
+    void route_menuDuringMcdOrdering_continuesViaLlm() {
         when(skillExecutor.getPendingSnapshot("u1")).thenReturn(Optional.empty());
         mcdSessionStore.save("u1", new McDonaldsSession(
                 McDonaldsSession.State.WAITING_ITEMS,
                 "ORDER", "", 2, "12345", "67890", "addr1",
                 "{}", "", "", "", System.currentTimeMillis()));
+        stubLlm("""
+                {"route":"continue_mcdonalds","clear_travel_pending":false,"clear_didi_session":false,
+                "clear_mcd_session":false,"didi_intent":"none","mcd_intent":"none",
+                "origin":"","destination":"","city":"","order_id":""}""");
 
         RouteDecision decision = router.route("u1", "菜单");
 
         assertEquals(AgentRoute.CONTINUE_MCDONALDS, decision.route());
-        verifyNoInteractions(llmClient);
+        verify(llmClient).call(anyString());
     }
 
     @Test
@@ -230,13 +482,35 @@ class AgentMessageRouterTest {
     }
 
     @Test
-    void route_travelPlanning_usesTravelFastPath() {
+    void route_travelPlanning_usesLlmWhenIdle() {
         when(skillExecutor.getPendingSnapshot("u1")).thenReturn(Optional.empty());
+        stubLlm("""
+                {"route":"travel","clear_travel_pending":false,"clear_didi_session":false,
+                "clear_mcd_session":false,"didi_intent":"none","mcd_intent":"none",
+                "origin":"","destination":"","city":"","order_id":""}""");
 
         RouteDecision decision = router.route("u1", "帮我规划去广东的行程");
 
         assertEquals(AgentRoute.TRAVEL, decision.route());
-        verifyNoInteractions(llmClient);
+        verify(llmClient).call(anyString());
+    }
+
+    @Test
+    void route_travelPending_confirmContinuesViaLlm() {
+        when(skillExecutor.getPendingSnapshot("u1")).thenReturn(Optional.of(
+                new SkillExecutor.PendingSnapshot(
+                        SkillContext.State.WAITING_CONFIRMATION,
+                        "请确认行程",
+                        "travel")));
+        stubLlm("""
+                {"route":"continue_travel","clear_travel_pending":false,"clear_didi_session":false,
+                "clear_mcd_session":false,"didi_intent":"none","mcd_intent":"none",
+                "origin":"","destination":"","city":"","order_id":""}""");
+
+        RouteDecision decision = router.route("u1", "确认");
+
+        assertEquals(AgentRoute.CONTINUE_TRAVEL, decision.route());
+        verify(llmClient).call(anyString());
     }
 
     @Test
@@ -256,15 +530,34 @@ class AgentMessageRouterTest {
                 McDonaldsSession.State.WAITING_ITEMS,
                 "ORDER", "", 2, "12345", "67890", "addr1",
                 "{}", "", "", "", System.currentTimeMillis()));
-        when(llmClient.call(anyString())).thenReturn(LlmResponse.text("""
+        stubLlm("""
                 {"route":"chat","clear_travel_pending":false,"clear_didi_session":false,
                 "clear_mcd_session":true,"didi_intent":"none","mcd_intent":"none",
-                "origin":"","destination":"","city":"","order_id":""}"""));
+                "origin":"","destination":"","city":"","order_id":""}""");
 
         RouteDecision decision = router.route("u1", "每天晚上8点汇报今日新闻");
 
         assertEquals(AgentRoute.CHAT, decision.route());
         assertTrue(decision.clearMcdSession());
         verify(llmClient).call(anyString());
+    }
+
+    @Test
+    void route_promptIncludesStepCardsWhenActive() {
+        when(skillExecutor.getPendingSnapshot("u1")).thenReturn(Optional.empty());
+        didiSessionStore.save("u1", new com.example.demo.agent.skill.didi.DidiRideSession(
+                com.example.demo.agent.skill.didi.DidiRideSession.State.WAITING_CAR_TYPE,
+                "A", "B", "杭州", "", "", "", System.currentTimeMillis()));
+        stubLlm("""
+                {"route":"continue_didi","clear_travel_pending":false,"clear_didi_session":false,
+                "clear_mcd_session":false,"didi_intent":"select_car","mcd_intent":"none",
+                "origin":"","destination":"","city":"","order_id":""}""");
+
+        router.route("u1", "快车");
+
+        verify(llmClient).call(argThat(prompt ->
+                prompt.contains("Step Cards")
+                        && prompt.contains("WAITING_CAR_TYPE")
+                        && prompt.contains("LLM-First")));
     }
 }

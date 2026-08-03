@@ -231,9 +231,10 @@ public class DidiTool implements Tool {
             return outcome.errorMessage();
         }
         if (userId != null) {
+            Map<String, String> prices = PendingDidiRide.parsePricesFromEstimateText(outcome.text());
             contextMemory.savePendingDidiRide(userId, new PendingDidiRide(
                     origin, destination, originLat, originLng, destLat, destLng,
-                    outcome.estimateTraceId(), outcome.productCategoriesByName()));
+                    outcome.estimateTraceId(), outcome.productCategoriesByName(), prices));
             log.info("已缓存滴滴估价上下文 userId={} traceId={} products={}",
                     userId, outcome.estimateTraceId(), outcome.productCategoriesByName().keySet());
         }

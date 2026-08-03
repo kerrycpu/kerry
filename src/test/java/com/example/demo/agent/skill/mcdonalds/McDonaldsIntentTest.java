@@ -24,6 +24,15 @@ class McDonaldsIntentTest {
     }
 
     @Test
+    void readOnlyPromoInquiry_notOrderOrBindCoupons() {
+        assertTrue(McDonaldsIntent.isReadOnlyQuery("麦当劳有什么优惠"));
+        assertTrue(McDonaldsIntent.detectNewIntent("麦当劳有什么优惠").isEmpty());
+        assertTrue(McDonaldsIntent.isReadOnlyQuery("有什么优惠活动"));
+        assertEquals(McDonaldsIntent.Type.BIND_COUPONS,
+                McDonaldsIntent.detectNewIntent("帮我领麦当劳券").orElseThrow());
+    }
+
+    @Test
     void readOnlyStandaloneMenu() {
         assertTrue(McDonaldsIntent.isReadOnlyQuery("菜单"));
     }
@@ -39,6 +48,15 @@ class McDonaldsIntentTest {
         assertEquals(McDonaldsIntent.Type.QUERY_ORDER,
                 McDonaldsIntent.detectNewIntent("麦当劳，我的订单").orElseThrow());
         assertFalse(McDonaldsIntent.detectNewIntent("麦当劳，我的订单").orElseThrow() == McDonaldsIntent.Type.ORDER);
+    }
+
+    @Test
+    void orderInquiry_excludesDidiDomainCancel() {
+        assertTrue(McDonaldsIntent.detectNewIntent("取消订单").isPresent());
+        assertTrue(McDonaldsIntent.detectNewIntent("嘀嘀打车取消订单").isEmpty());
+        assertTrue(McDonaldsIntent.detectNewIntent("滴滴取消订单").isEmpty());
+        assertTrue(McDonaldsIntent.isAmbiguousCancelOrder("取消订单"));
+        assertFalse(McDonaldsIntent.isAmbiguousCancelOrder("嘀嘀打车取消订单"));
     }
 
     @Test

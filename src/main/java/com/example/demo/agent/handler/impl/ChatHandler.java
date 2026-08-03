@@ -24,9 +24,11 @@ import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.Executor;
+import java.util.function.Consumer;
 
 @Order(10)
 @Slf4j
@@ -129,7 +131,8 @@ public class ChatHandler implements MessageHandler {
         List<PendingImage> pendingImages = contextMemory.takeAllPendingImages(userId);
 
         String promptContent = buildPromptContent(ctx, pendingImages, userMessage);
-        ChatResult result = llmService.chat(userId, userMessage, promptContent);
+        ChatResult result = llmService.chat(
+                userId, userMessage, promptContent, textDeltaConsumer(ctx), thinkingDeltaConsumer(ctx));
         String reply = result.success() ? result.content() : "AI 服务暂时不可用";
         sendReply(ctx, reply);
 
@@ -168,7 +171,8 @@ public class ChatHandler implements MessageHandler {
             }
             String prompt = imageFlowService.buildCombinedPrompt(visualDesc, userMessage);
             traceRecorder.mark("image+text");
-            ChatResult result = llmService.chat(userId, userMessage, prompt);
+            ChatResult result = llmService.chat(
+                    userId, userMessage, prompt, textDeltaConsumer(ctx), thinkingDeltaConsumer(ctx));
             String reply = result.success() ? result.content() : "AI 服务暂时不可用";
             sendReply(ctx, reply);
         } catch (Exception e) {
@@ -198,6 +202,46 @@ public class ChatHandler implements MessageHandler {
         log.info("├─ [纯文字] → LLM");
         traceRecorder.mark("text");
         return userMessage;
+    }
+
+    /**
+     * 桌面通道：把 LLM 文本增量接到 {@link com.example.demo.agent.ReplySender#sendTextDelta}。
+     *
+     * @param ctx 消息上下文
+     * @return 增量回调；非流式通道为 null
+     */
+    private Consumer<String> textDeltaConsumer(AgentContext ctx) {
+        if (ctx.getReplySender() == null || !ctx.getReplySender().supportsLiveTextStream()) {
+            return null;
+        }
+        String userId = ctx.getFromUserId();
+        return delta -> {
+            try {
+                ctx.getReplySender().sendTextDelta(userId, delta);
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+        };
+    }
+
+    /**
+     * 桌面通道：思考/推理增量 → {@link com.example.demo.agent.ReplySender#sendThinkingDelta}。
+     *
+     * @param ctx 消息上下文
+     * @return 思考增量回调；非流式通道为 null
+     */
+    private Consumer<String> thinkingDeltaConsumer(AgentContext ctx) {
+        if (ctx.getReplySender() == null || !ctx.getReplySender().supportsLiveTextStream()) {
+            return null;
+        }
+        String userId = ctx.getFromUserId();
+        return delta -> {
+            try {
+                ctx.getReplySender().sendThinkingDelta(userId, delta);
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+        };
     }
 
     private void sendReply(AgentContext ctx, String reply) throws IOException {

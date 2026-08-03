@@ -99,11 +99,11 @@ public class ReplyService {
     }
 
     /**
-     * 通过 {@link ReplySender} 发送回复；非 iLink 通道仅发文字。
+     * 通过 {@link ReplySender} 发送回复；通道是否支持语音由 {@link ReplySender#supportsVoiceFile()} 决定。
      *
      * @param userId        用户 ID
      * @param sender        回复出口
-     * @param client        iLink 客户端（TTS 需要；桌面可为 null）
+     * @param client        iLink 客户端（仅兼容旧链路，可为 null）
      * @param text          LLM 回复文字
      * @param preferVoice   true 时优先尝试 TTS
      * @param voiceOverride 本条消息临时指定音色
@@ -114,11 +114,11 @@ public class ReplyService {
             boolean preferVoice, Optional<VoiceProfile> voiceOverride)
             throws IOException {
         if (sender != null && sender.supportsVoiceFile()
-                && preferVoice && shouldReplyWithVoice(text) && client != null) {
+                && preferVoice && shouldReplyWithVoice(text)) {
             TtsOptions options = voicePreferenceResolver.toTtsOptions(userId, voiceOverride);
             var voice = voiceSynthesisService.synthesize(text, options);
             if (voice.isPresent()) {
-                sendAsFile(userId, client, voice.get());
+                sendAsFile(userId, sender, voice.get());
                 if (textFallback) {
                     sender.sendText(userId, text);
                 }
@@ -127,6 +127,12 @@ public class ReplyService {
             log.warn("语音合成失败，改发文字");
         } else if (preferVoice && text != null && text.length() > maxVoiceChars) {
             log.info("回复 {} 字，超过 {} 字上限，改发文字", text.length(), maxVoiceChars);
+        }
+        // 桌面真流式已边生成边下发正文，避免再整段 sendText 重复刷屏
+        if (sender != null && sender.hasStreamedText()) {
+            log.info("LATENCY stage=reply skipped_duplicate_text textLength={}",
+                    text == null ? 0 : text.length());
+            return;
         }
         long started = System.nanoTime();
         try {
@@ -144,22 +150,19 @@ public class ReplyService {
     }
 
     /**
-     * 将合成音频作为文件消息发送。
+     * 将合成音频作为文件消息发送（微信走 iLink 文件消息；桌面走 {@code file} 事件，前端内联播放）。
      *
-     * @param ctx   消息上下文
-     * @param voice 合成结果（MP3 字节及文件名）
+     * @param userId 用户 ID
+     * @param sender 回复出口
+     * @param voice  合成结果（MP3 字节及文件名）
      * @throws IOException 发送失败时抛出
      */
-    private void sendAsFile(AgentContext ctx, SynthesizedVoice voice) throws IOException {
-        sendAsFile(ctx.getFromUserId(), ctx.getClient(), voice);
-    }
-
-    private void sendAsFile(String userId, ILinkClient client, SynthesizedVoice voice) throws IOException {
+    private void sendAsFile(String userId, ReplySender sender, SynthesizedVoice voice) throws IOException {
         long started = System.nanoTime();
         try {
-            client.sendFile(userId, voice.bytes(), voice.fileName(), "语音回复");
+            sender.sendFile(userId, voice.bytes(), voice.fileName(), "语音回复");
         } finally {
-            log.info("LATENCY stage=wechat_audio_file replyMs={} audioBytes={}",
+            log.info("LATENCY stage=audio_file replyMs={} audioBytes={}",
                     (System.nanoTime() - started) / 1_000_000, voice.bytes().length);
         }
     }

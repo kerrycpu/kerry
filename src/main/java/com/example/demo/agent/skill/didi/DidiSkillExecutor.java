@@ -22,20 +22,16 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * 滴滴 Skill 独立执行器：估价 → 选车型 → 下单，以及查单/取消。
+ * 滴滴 Skill 独立执行器：估价 → 选车型 → 确认订单 → 下单，以及查单/取消。
  *
  * <p>由 {@link com.example.demo.agent.routing.AgentMessageRouter} 统一 LLM 路由后进入；
- * 进行中会话（选车型/取消确认）仍走状态机。</p>
+ * 进行中会话（选车型/订单确认/取消确认）仍走状态机。</p>
  */
 @Slf4j
 @Component
 public class DidiSkillExecutor {
 
     private static final String DIDI_TOOL = "didi_ticket";
-
-    private static final Set<String> CONFIRM_WORDS = Set.of(
-            "确认", "对", "是的", "好", "可以", "行", "没错", "嗯", "对的",
-            "yes", "ok", "okay", "y", "1", "确认。", "好的", "对。", "是的。", "可以。");
 
     private static final Set<String> CANCEL_WORDS = Set.of(
             "取消", "不", "不对", "错了", "算了", "不用了", "no", "n", "0", "取消。");
@@ -159,19 +155,119 @@ public class DidiSkillExecutor {
         if (session.state() == DidiRideSession.State.WAITING_CANCEL_CONFIRM) {
             return handleCancelConfirm(userId, userMessage, sender, session);
         }
+        if (session.state() == DidiRideSession.State.WAITING_ROUTE_SLOTS
+                || isCollectingRoute(session)) {
+            return handleRouteSlotCollect(userId, userMessage, sender, session);
+        }
         if (session.state() == DidiRideSession.State.WAITING_LOCATION_CONFIRM) {
+            if (DidiIntent.isNewRideRequest(userMessage)) {
+                return restartEstimate(userId, userMessage, sender);
+            }
             return handleLocationConfirm(userId, userMessage, sender, session);
         }
-        if (session.state() == DidiRideSession.State.WAITING_CAR_TYPE) {
+        if (session.state() == DidiRideSession.State.WAITING_ORDER_CONFIRM) {
+            return handleOrderConfirm(userId, userMessage, sender, session);
+        }
+        if (session.state() == DidiRideSession.State.WAITING_CAR_TYPE
+                || session.state() == DidiRideSession.State.ESTIMATE_LIMITED) {
             if (DidiIntent.isCancelMessage(userMessage)) {
                 return handleAbortPending(userId, sender, session);
             }
-            return handleSelectCar(userId, userMessage, sender, session);
-        }
-        if (isCollectingRoute(session)) {
-            return handleEstimate(userId, userMessage, sender, session, null);
+            if (DidiIntent.isNewRideRequest(userMessage)) {
+                return restartEstimate(userId, userMessage, sender);
+            }
+            if (DidiIntent.isCarTypeMetaQuestion(userMessage)
+                    || (session.state() == DidiRideSession.State.ESTIMATE_LIMITED
+                    && DidiIntent.isConfirmMessage(userMessage.trim()))) {
+                return handleCarTypeMeta(userId, sender, session);
+            }
+            if (session.state() == DidiRideSession.State.ESTIMATE_LIMITED
+                    && DidiIntent.parseCarType(userMessage).isPresent()) {
+                return handleCarTypeMeta(userId, sender, session);
+            }
+            if (session.state() == DidiRideSession.State.WAITING_CAR_TYPE) {
+                return handleSelectCar(userId, userMessage, sender, session);
+            }
+            return handleCarTypeMeta(userId, sender, session);
         }
         return false;
+    }
+
+    /**
+     * 补全起终点：查单/取消优先；短地址合并进已有槽位后继续估价。
+     */
+    private boolean handleRouteSlotCollect(String userId, String userMessage, ReplySender sender,
+                                           DidiRideSession session) throws IOException {
+        if (DidiIntent.isAbortPendingRide(userMessage)) {
+            return handleAbortPending(userId, sender, session);
+        }
+        Optional<DidiIntent.Type> intent = DidiIntent.detect(userMessage, session.state());
+        if (intent.isPresent()) {
+            return switch (intent.get()) {
+                case LIST_ORDERS -> handleListOrders(userId, sender, session);
+                case CANCEL -> handleCancelRequest(userId, userMessage, sender, session,
+                        new DidiIntentClassifier.Classification(
+                                DidiIntent.Type.CANCEL, "", "", "", ""));
+                case QUERY -> {
+                    // 无订单号的「查订单」按列表处理，避免误回补槽
+                    String oid = DidiIntent.parseOrderId(userMessage).orElse("");
+                    if (oid.isBlank()) {
+                        yield handleListOrders(userId, sender, session);
+                    }
+                    yield handleQuery(userId, userMessage, sender, session,
+                            new DidiIntentClassifier.Classification(
+                                    DidiIntent.Type.QUERY, "", "", "", oid));
+                }
+                default -> handleEstimate(userId, userMessage, sender, session, null);
+            };
+        }
+        if (DidiIntent.isNewRideRequest(userMessage)) {
+            return restartEstimate(userId, userMessage, sender);
+        }
+        return handleEstimate(userId, userMessage, sender, session, null);
+    }
+
+    /**
+     * 进行中会话内显式新打车：清旧态后按新消息估价，保持归属在滴滴 Skill。
+     */
+    private boolean restartEstimate(String userId, String userMessage, ReplySender sender)
+            throws IOException {
+        contextMemory.clearPendingDidiRide(userId);
+        contextMemory.clearPendingDidiLocation(userId);
+        sessionStore.clear(userId);
+        return handleEstimate(userId, userMessage, sender,
+                DidiRideSession.idle(clock.millis()), null);
+    }
+
+    /**
+     * 回答车型相关追问；ESTIMATE_LIMITED 下说明环境限制且保留起终点。
+     */
+    private boolean handleCarTypeMeta(String userId, ReplySender sender, DidiRideSession session)
+            throws IOException {
+        String route = "📍 上车：" + nullToEmpty(session.origin())
+                + "\n📍 下车：" + nullToEmpty(session.destination());
+        if (session.state() == DidiRideSession.State.ESTIMATE_LIMITED) {
+            sender.sendText(userId, """
+                    当前行程已确认：
+                    %s
+
+                    车型一般有：快车 / 特惠快车 / 专车 / 拼车 / 豪华车。
+                    ⚠️ 当前环境估价后暂不支持选车型下单，仅供参考。
+                    · 改点请直接说，如「下车改成断桥」
+                    · 回复「取消叫车」结束本次""".formatted(route));
+            return true;
+        }
+        sender.sendText(userId, """
+                当前行程：
+                %s
+
+                请选择车型：快车 / 特惠快车 / 专车 / 拼车 / 豪华车
+                · 回复「取消叫车」放弃本次""".formatted(route));
+        return true;
+    }
+
+    private static String nullToEmpty(String value) {
+        return value == null || value.isBlank() ? "—" : value;
     }
 
     private boolean dispatchIntent(String userId, String userMessage, ReplySender sender,
@@ -196,6 +292,9 @@ public class DidiSkillExecutor {
     }
 
     private static boolean isCollectingRoute(DidiRideSession session) {
+        if (session.state() == DidiRideSession.State.WAITING_ROUTE_SLOTS) {
+            return true;
+        }
         if (session.state() != DidiRideSession.State.IDLE) {
             return false;
         }
@@ -214,10 +313,23 @@ public class DidiSkillExecutor {
         String destination = firstNonBlank(slots.get("destination"), session.destination());
         String city = firstNonBlank(slots.get("city"), session.city());
 
+        // 补槽态短句地名：LLM 常抽不出槽，直接填入缺失一侧
+        if ((origin.isBlank() || destination.isBlank())
+                && (session.state() == DidiRideSession.State.WAITING_ROUTE_SLOTS
+                || isCollectingRoute(session))
+                && DidiIntent.isLikelyPlaceReply(userMessage)) {
+            String place = userMessage.trim();
+            if (origin.isBlank() && !destination.isBlank()) {
+                origin = place;
+            } else if (destination.isBlank() && !origin.isBlank()) {
+                destination = place;
+            }
+        }
+
         if (origin.isBlank() || destination.isBlank()) {
             long now = clock.millis();
             DidiRideSession updated = new DidiRideSession(
-                    DidiRideSession.State.IDLE, origin, destination, city,
+                    DidiRideSession.State.WAITING_ROUTE_SLOTS, origin, destination, city,
                     "", "", "", now);
             sessionStore.save(userId, updated);
             String ask = origin.isBlank() && destination.isBlank()
@@ -226,7 +338,7 @@ public class DidiSkillExecutor {
                     ? "请告诉我出发地"
                     : "请告诉我目的地";
             sender.sendText(userId, ask);
-            log.info("DidiSkill 缺起终点，反问 userId={}", userId);
+            log.info("DidiSkill 缺起终点，进入 WAITING_ROUTE_SLOTS userId={}", userId);
             return true;
         }
 
@@ -258,24 +370,25 @@ public class DidiSkillExecutor {
 
     /**
      * 用户确认或纠正上下车点后进入估价。
+     *
+     * <p>仅处理关闭续聊表白名单；OTHER 只提示、不重解 POI（正常应由路由 SWITCH/YIELD）。</p>
      */
     private boolean handleLocationConfirm(String userId, String userMessage, ReplySender sender,
                                           DidiRideSession session) throws IOException {
-        if (DidiIntent.isCancelMessage(userMessage)) {
-            return handleAbortLocation(userId, sender, session);
-        }
-        if (isConfirm(userMessage.trim())) {
-            return runEstimateAfterLocationConfirm(userId, sender, session);
-        }
-        if (DidiIntent.isLocationCorrection(userMessage)) {
-            return handleLocationCorrection(userId, userMessage, sender, session);
-        }
-        sender.sendText(userId, """
-                请确认上下车点是否正确。
-                · 回复「确认」开始估价
-                · 不对请说明，如「下车改成断桥」
-                · 回复「取消叫车」放弃本次""");
-        return true;
+        return switch (DidiIntent.classifyLocationConfirm(userMessage)) {
+            case ABORT -> handleAbortLocation(userId, sender, session);
+            case CONFIRM -> runEstimateAfterLocationConfirm(userId, sender, session);
+            case CORRECT, PLACE -> handleLocationCorrection(userId, userMessage, sender, session);
+            case OTHER -> {
+                sender.sendText(userId, """
+                        请确认上下车点是否正确。
+                        · 回复「确认」开始估价
+                        · 改点请说，如「下车点改为杭州西」
+                        · 回复「取消叫车」放弃本次
+                        · 若要先点餐/换话题，直接说需求（打车会先挂起）""");
+                yield true;
+            }
+        };
     }
 
     private boolean runEstimateAfterLocationConfirm(String userId, ReplySender sender,
@@ -309,6 +422,23 @@ public class DidiSkillExecutor {
             return true;
         }
 
+        // 沙箱环境可能不返车型：进入 ESTIMATE_LIMITED，保留路线供追问，勿标 DONE
+        if (!result.contains("快车") && !result.contains("专车") && !result.contains("拼车")) {
+            DidiRideSession limited = new DidiRideSession(
+                    DidiRideSession.State.ESTIMATE_LIMITED,
+                    loc.userOrigin(), loc.userDestination(), loc.city(),
+                    "", "", "", now);
+            sessionStore.save(userId, limited);
+            sender.sendText(userId, result + """
+
+
+                    ⚠️ 当前环境暂不支持选车型下单，仅供参考。
+                    车型通常有：快车 / 特惠快车 / 专车 / 拼车 / 豪华车。
+                    · 改点请直接说 · 回复「取消叫车」结束""");
+            log.info("DidiSkill 估价完成（受限环境）userId={}", userId);
+            return true;
+        }
+
         DidiRideSession waiting = new DidiRideSession(
                 DidiRideSession.State.WAITING_CAR_TYPE,
                 loc.userOrigin(), loc.userDestination(), loc.city(),
@@ -321,16 +451,33 @@ public class DidiSkillExecutor {
 
     private boolean handleLocationCorrection(String userId, String userMessage, ReplySender sender,
                                              DidiRideSession session) throws IOException {
-        Map<String, String> slots = extractRideSlots(userMessage);
-        String origin = firstNonBlank(slots.get("origin"), session.origin());
-        String destination = firstNonBlank(slots.get("destination"), session.destination());
-        String city = firstNonBlank(slots.get("city"), session.city());
+        // 优先规则解析「下车点为xxx」，避免 LLM 抽槽失败导致卡死
+        String origin = DidiIntent.extractCorrectedOrigin(userMessage).orElse("");
+        String destination = DidiIntent.extractCorrectedDestination(userMessage).orElse("");
+        if (origin.isBlank() && destination.isBlank() && DidiIntent.isLikelyPlaceReply(userMessage)) {
+            // 确认卡下直接回「杭州西」→ 默认改下车点
+            destination = userMessage.trim();
+        }
+        if (origin.isBlank() && destination.isBlank()) {
+            Map<String, String> slots = extractRideSlots(userMessage);
+            origin = firstNonBlank(slots.get("origin"), "");
+            destination = firstNonBlank(slots.get("destination"), "");
+        }
+        origin = firstNonBlank(origin, session.origin());
+        destination = firstNonBlank(destination, session.destination());
+        String city = firstNonBlank(session.city(), "");
         if (origin.isBlank() || destination.isBlank()) {
-            sender.sendText(userId, "请说明要改的上车点或下车点，例如「下车改成断桥」。");
+            sender.sendText(userId, "请说明要改的上车点或下车点，例如「下车点为杭州萧山机场」。");
             return true;
         }
+        // 清旧 POI，按新起终点重新 resolve；带 Classification 避免再走 LLM 抽槽
+        contextMemory.clearPendingDidiLocation(userId);
+        contextMemory.clearPendingDidiRide(userId);
+        log.info("DidiSkill 改点重解析 userId={} origin={} dest={}", userId, origin, destination);
+        DidiIntentClassifier.Classification slots = new DidiIntentClassifier.Classification(
+                DidiIntent.Type.ESTIMATE, origin, destination, city, "");
         return handleEstimate(userId, userMessage, sender,
-                session.withRoute(origin, destination, city, clock.millis()), null);
+                session.withRoute(origin, destination, city, clock.millis()), slots);
     }
 
     private boolean handleAbortLocation(String userId, ReplySender sender,
@@ -350,15 +497,78 @@ public class DidiSkillExecutor {
             sender.sendText(userId, "请选择车型：快车 / 特惠快车 / 专车 / 拼车 / 豪华车");
             return true;
         }
+        long now = clock.millis();
+        DidiRideSession confirming = new DidiRideSession(
+                DidiRideSession.State.WAITING_ORDER_CONFIRM,
+                session.origin(), session.destination(), session.city(),
+                carType.get(), "", "", now);
+        sessionStore.save(userId, confirming);
+        sender.sendText(userId, buildOrderConfirmCard(userId, confirming));
+        log.info("DidiSkill 已选车型，等待确认下单 userId={} carType={}", userId, carType.get());
+        return true;
+    }
 
+    /**
+     * 订单确认态：确认下单 / 换车型 / 取消 / 改点。
+     */
+    private boolean handleOrderConfirm(String userId, String userMessage, ReplySender sender,
+                                       DidiRideSession session) throws IOException {
+        if (DidiIntent.isCancelMessage(userMessage)) {
+            return handleAbortPending(userId, sender, session);
+        }
+        if (DidiIntent.isNewRideRequest(userMessage)) {
+            return restartEstimate(userId, userMessage, sender);
+        }
+        if (DidiIntent.isReselectCarTypeMessage(userMessage)) {
+            long now = clock.millis();
+            DidiRideSession waiting = new DidiRideSession(
+                    DidiRideSession.State.WAITING_CAR_TYPE,
+                    session.origin(), session.destination(), session.city(),
+                    "", "", "", now);
+            sessionStore.save(userId, waiting);
+            sender.sendText(userId, "请重新选择车型：快车 / 特惠快车 / 专车 / 拼车 / 豪华车");
+            return true;
+        }
+        if (DidiIntent.isLocationCorrection(userMessage)) {
+            return handleLocationCorrection(userId, userMessage, sender, session);
+        }
+        Optional<String> carType = DidiIntent.parseCarType(userMessage);
+        if (carType.isPresent()) {
+            DidiRideSession updated = session
+                    .withCarType(carType.get(), clock.millis())
+                    .withState(DidiRideSession.State.WAITING_ORDER_CONFIRM, clock.millis());
+            sessionStore.save(userId, updated);
+            sender.sendText(userId, buildOrderConfirmCard(userId, updated));
+            log.info("DidiSkill 确认态更换车型 userId={} carType={}", userId, carType.get());
+            return true;
+        }
+        if (DidiIntent.isConfirmMessage(userMessage)) {
+            return createOrder(userId, sender, session);
+        }
+        sender.sendText(userId, buildOrderConfirmCard(userId, session)
+                + "\n\n请回复「确认」下单，或直接说车型名更换，或说「换车型」重选。");
+        return true;
+    }
+
+    /**
+     * 用户核验通过后真正创建订单。
+     */
+    private boolean createOrder(String userId, ReplySender sender, DidiRideSession session)
+            throws IOException {
+        String carType = session.carType();
+        if (carType == null || carType.isBlank()) {
+            sessionStore.save(userId, session.withState(DidiRideSession.State.WAITING_CAR_TYPE, clock.millis()));
+            sender.sendText(userId, "请先选择车型：快车 / 特惠快车 / 专车 / 拼车 / 豪华车");
+            return true;
+        }
         Map<String, String> input = Map.of(
                 "action", "create",
-                "car_type", carType.get());
+                "car_type", carType);
         String result = toolRegistry.execute(DIDI_TOOL, userId, toJson(input));
         if (result.startsWith("错误：")) {
             sessionStore.save(userId, session.withState(DidiRideSession.State.WAITING_CAR_TYPE, clock.millis()));
             sender.sendText(userId, result + "\n\n下单未成功，请检查滴滴账号支付设置后重选车型，或说「取消叫车」放弃本次估价。");
-            log.warn("DidiSkill 下单失败 userId={} carType={} reason={}", userId, carType.get(), result);
+            log.warn("DidiSkill 下单失败 userId={} carType={} reason={}", userId, carType, result);
             return true;
         }
         long now = clock.millis();
@@ -366,11 +576,35 @@ public class DidiSkillExecutor {
         DidiRideSession done = new DidiRideSession(
                 DidiRideSession.State.DONE,
                 session.origin(), session.destination(), session.city(),
-                carType.get(), orderId, "", now);
+                carType, orderId, "", now);
         sessionStore.save(userId, done);
         sender.sendText(userId, result);
-        log.info("DidiSkill 下单完成 userId={} carType={} orderId={}", userId, carType.get(), orderId);
+        log.info("DidiSkill 下单完成 userId={} carType={} orderId={}", userId, carType, orderId);
         return true;
+    }
+
+    /**
+     * 组装选车后的订单确认卡片。
+     *
+     * @param userId  用户 ID
+     * @param session 当前会话（须含 carType）
+     * @return 确认文案
+     */
+    private String buildOrderConfirmCard(String userId, DidiRideSession session) {
+        String price = contextMemory.getPendingDidiRide(userId)
+                .flatMap(ride -> ride.resolvePrice(session.carType()))
+                .orElse("见上方估价");
+        StringBuilder sb = new StringBuilder();
+        sb.append("【滴滴打车确认】\n");
+        sb.append("出发地：").append(nullToEmpty(session.origin())).append('\n');
+        sb.append("目的地：").append(nullToEmpty(session.destination())).append('\n');
+        if (session.city() != null && !session.city().isBlank()) {
+            sb.append("城市：").append(session.city()).append('\n');
+        }
+        sb.append("车型：").append(nullToEmpty(session.carType())).append('\n');
+        sb.append("估价：").append(price).append('\n');
+        sb.append("\n信息无误请回复「确认」下单；换车型直接说车型名，或说「换车型」重选；取消请说「取消叫车」。");
+        return sb.toString();
     }
 
     /**
@@ -435,7 +669,7 @@ public class DidiSkillExecutor {
     private boolean handleCancelConfirm(String userId, String userMessage, ReplySender sender,
                                         DidiRideSession session) throws IOException {
         String trimmed = userMessage.trim();
-        if (isConfirm(trimmed)) {
+        if (DidiIntent.isConfirmMessage(trimmed)) {
             String orderId = session.pendingCancelOrderId();
             String result = toolRegistry.execute(DIDI_TOOL, userId,
                     toJson(Map.of("action", "cancel", "order_id", orderId)));
@@ -443,7 +677,7 @@ public class DidiSkillExecutor {
             sender.sendText(userId, result);
             return true;
         }
-        if (isCancel(trimmed)) {
+        if (DidiIntent.isCancelMessage(trimmed) || CANCEL_WORDS.contains(trimmed.toLowerCase())) {
             sessionStore.save(userId, session.withState(DidiRideSession.State.DONE, clock.millis()));
             sender.sendText(userId, "已放弃取消操作。");
             return true;
@@ -492,14 +726,17 @@ public class DidiSkillExecutor {
                 用户消息：%s
                 只返回 JSON，不要其他内容。""".formatted(userMessage);
 
-        LlmResponse resp = llmClient.call(prompt);
-        String json = extractJson(resp.content());
-        log.info("DidiSkill 槽位提取: {}", json);
-
         Map<String, String> result = new LinkedHashMap<>();
         result.put("origin", "");
         result.put("destination", "");
         result.put("city", "");
+        LlmResponse resp = llmClient.call(prompt);
+        if (resp == null || resp.content() == null || resp.content().isBlank()) {
+            log.warn("DidiSkill 槽位提取失败：LLM 无响应");
+            return result;
+        }
+        String json = extractJson(resp.content());
+        log.info("DidiSkill 槽位提取: {}", json);
         try {
             JsonNode root = objectMapper.readTree(json);
             result.put("origin", textOrEmpty(root, "origin"));
@@ -546,11 +783,4 @@ public class DidiSkillExecutor {
         return fallback != null ? fallback.trim() : "";
     }
 
-    private static boolean isConfirm(String text) {
-        return CONFIRM_WORDS.contains(text.toLowerCase());
-    }
-
-    private static boolean isCancel(String text) {
-        return CANCEL_WORDS.contains(text.toLowerCase());
-    }
 }

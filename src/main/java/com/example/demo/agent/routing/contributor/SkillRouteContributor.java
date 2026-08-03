@@ -3,12 +3,14 @@ package com.example.demo.agent.routing.contributor;
 import com.example.demo.agent.ReplySender;
 import com.example.demo.agent.routing.RouteContext;
 import com.example.demo.agent.routing.RouteDecision;
+import com.example.demo.agent.routing.SkillStepCard;
 
 import java.io.IOException;
+import java.util.List;
 import java.util.Optional;
 
 /**
- * Skill 路由贡献者：填充上下文、规则快路、LLM 提示片段与分发执行。
+ * Skill 路由贡献者：填充上下文、硬格式快路、Step Card、LLM 提示与分发。
  */
 public interface SkillRouteContributor {
 
@@ -21,13 +23,36 @@ public interface SkillRouteContributor {
     void enrichContext(String userId, RouteContextBuilder builder);
 
     /**
-     * 规则快路（优先于 LLM）。
+     * 规则快路（无 active 会话时用于 ENTER；active 时不走本方法的语义续聊）。
      *
      * @param userMessage 用户消息
      * @param ctx         路由上下文
      * @return 命中时返回决策
      */
     Optional<RouteDecision> tryFastRoute(String userMessage, RouteContext ctx);
+
+    /**
+     * 硬格式续聊快路（LLM-First 方案 B 唯一 active 规则例外：手机号/OTP/Token）。
+     *
+     * <p>禁止在此做「取消/确认/外送/地名」等语义 CONTINUE。</p>
+     *
+     * @param userMessage 用户消息
+     * @param ctx         路由上下文
+     * @return 命中时返回 continue_* 决策
+     */
+    default Optional<RouteDecision> tryContinueFastRoute(String userMessage, RouteContext ctx) {
+        return Optional.empty();
+    }
+
+    /**
+     * 当前进行中步骤的自描述（供 LLM-First 路由）。
+     *
+     * @param ctx 路由上下文
+     * @return Step Cards；无进行中步骤时 empty list
+     */
+    default List<SkillStepCard> stepCards(RouteContext ctx) {
+        return List.of();
+    }
 
     /**
      * 贡献 LLM 路由 prompt 中的【当前上下文】段落。
@@ -61,12 +86,17 @@ public interface SkillRouteContributor {
     final class RouteContextBuilder {
         private String userId = "";
         private String didiSessionState = "IDLE";
+        private String didiOrigin = "";
+        private String didiDestination = "";
+        private String didiCity = "";
         private boolean travelPending;
         private String travelPendingState = "";
         private String travelPendingQuestion = "";
         private String mcdSessionState = RouteContext.MCD_IDLE;
         private String recentMcdOrderId = "";
         private String recentMcdOrderStatus = "";
+        private String recentDidiOrderId = "";
+        private String recentDidiOrderStatus = "";
 
         /**
          * @param userId 用户 ID
@@ -83,8 +113,19 @@ public interface SkillRouteContributor {
         }
 
         /**
-         * @param pending           是否有旅游 pending
-         * @param state             旅游状态
+         * @param origin      出发地
+         * @param destination 目的地
+         * @param city        城市
+         */
+        public void didiRoute(String origin, String destination, String city) {
+            this.didiOrigin = origin == null ? "" : origin;
+            this.didiDestination = destination == null ? "" : destination;
+            this.didiCity = city == null ? "" : city;
+        }
+
+        /**
+         * @param pending            是否有旅游 pending
+         * @param state              旅游状态
          * @param supplementQuestion 旅游追问
          */
         public void travelPending(boolean pending, String state, String supplementQuestion) {
@@ -110,18 +151,32 @@ public interface SkillRouteContributor {
         }
 
         /**
+         * @param orderId 最近可取消滴滴订单号
+         * @param status  订单状态
+         */
+        public void recentDidiOrder(String orderId, String status) {
+            this.recentDidiOrderId = orderId == null ? "" : orderId;
+            this.recentDidiOrderStatus = status == null ? "" : status;
+        }
+
+        /**
          * @return 不可变上下文
          */
         public RouteContext build() {
             return new RouteContext(
                     userId,
                     didiSessionState,
+                    didiOrigin,
+                    didiDestination,
+                    didiCity,
                     travelPending,
                     travelPendingState,
                     travelPendingQuestion,
                     mcdSessionState,
                     recentMcdOrderId,
-                    recentMcdOrderStatus);
+                    recentMcdOrderStatus,
+                    recentDidiOrderId,
+                    recentDidiOrderStatus);
         }
     }
 }

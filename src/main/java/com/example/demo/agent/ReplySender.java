@@ -45,4 +45,44 @@ public interface ReplySender {
     default boolean supportsVoiceFile() {
         return false;
     }
+
+    /**
+     * 是否支持 LLM 边生成边下发文本增量（真流式）。
+     *
+     * @return 桌面 NDJSON 通道为 true
+     */
+    default boolean supportsLiveTextStream() {
+        return false;
+    }
+
+    /**
+     * 下发一段文本增量（不缓冲整段）。
+     *
+     * @param userId 用户 ID
+     * @param delta  增量文字
+     * @throws IOException 写出失败
+     */
+    default void sendTextDelta(String userId, String delta) throws IOException {
+        // 默认忽略；非流式通道仍走 {@link #sendText}
+    }
+
+    /**
+     * 下发一段思考/推理增量（桌面「思考过程」面板）。
+     *
+     * @param userId 用户 ID
+     * @param delta  增量思考文字
+     * @throws IOException 写出失败
+     */
+    default void sendThinkingDelta(String userId, String delta) throws IOException {
+        // 默认忽略
+    }
+
+    /**
+     * 本轮是否已通过 {@link #sendTextDelta} 下发过正文。
+     *
+     * @return 已流式下发过则为 true
+     */
+    default boolean hasStreamedText() {
+        return false;
+    }
 }

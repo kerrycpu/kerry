@@ -257,6 +257,24 @@ public class ContextMemory {
     }
 
     /**
+     * 本 session 最近一条未取消的滴滴订单。
+     *
+     * @param userId 用户 ID
+     * @return 最近可取消订单；无则 empty
+     */
+    public java.util.Optional<DidiOrderRecord> latestCancellableDidiOrder(String userId) {
+        List<DidiOrderRecord> list = listDidiOrders(userId);
+        for (int i = list.size() - 1; i >= 0; i--) {
+            DidiOrderRecord record = list.get(i);
+            String status = record.status();
+            if (status == null || !status.contains("已取消")) {
+                return java.util.Optional.of(record);
+            }
+        }
+        return java.util.Optional.empty();
+    }
+
+    /**
      * 清除 session 内全部滴滴订单记录。
      *
      * @param userId 用户 ID

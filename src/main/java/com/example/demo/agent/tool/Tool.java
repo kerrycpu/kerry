@@ -28,6 +28,18 @@ public interface Tool {
     }
 
     /**
+     * 带用户原文的执行入口（供 Skill 续聊等需要原文的 Tool）。
+     *
+     * @param userId      用户 ID
+     * @param input       工具参数 JSON
+     * @param userMessage 本轮用户原文；可为 null
+     * @return 执行结果
+     */
+    default String execute(String userId, String input, String userMessage) {
+        return execute(userId, input);
+    }
+
+    /**
      * 是否将工具暴露给 LLM。默认 {@code true}；仅有状态依赖（如暂存语音）的工具应覆写。
      */
     default boolean supports(String userMessage) {

@@ -175,8 +175,7 @@ public class SkillExecutor {
         List<String> toAsk = skill.missingSlotsToAsk(ctx);
 
         if (!toAsk.isEmpty()) {
-            String question = "请告诉我：" + String.join("、", toAsk)
-                    + "（一次告诉我即可）";
+            String question = "请告诉我：" + String.join("、", toAsk);
             log.info("Skill 缺失信息: {} → 一次性反问", toAsk);
             sender.sendText(userId, question);
             ctx.markWaitingSupplement(0, question);
@@ -184,8 +183,11 @@ public class SkillExecutor {
             return true;
         }
 
-        // Phase C: 关键信息齐全 → 发送确认消息
-        String confirmMsg = buildConfirmMessage(skill, ctx);
+        // Phase C: 关键信息齐全 → 发送确认/菜单
+        String confirmMsg = skill.buildConfirmMessage(ctx);
+        if (confirmMsg == null || confirmMsg.isBlank()) {
+            confirmMsg = buildConfirmMessage(skill, ctx);
+        }
         sender.sendText(userId, confirmMsg);
 
         // 等待确认
@@ -209,15 +211,34 @@ public class SkillExecutor {
             return true;
         }
 
+        Skill skill = skillRegistry.all().stream()
+                .filter(s -> s.name().equals(ctx.skillName()))
+                .findFirst()
+                .orElse(null);
+        if (skill != null) {
+            Skill.ConfirmPhaseResult custom = skill.onConfirmPhaseMessage(ctx, userMessage);
+            if (custom == Skill.ConfirmPhaseResult.HANDLED) {
+                pendingConfirmations.put(userId, ctx);
+                return true;
+            }
+            if (custom == Skill.ConfirmPhaseResult.EXECUTE) {
+                pendingConfirmations.remove(userId);
+                return executeAndReply(ctx);
+            }
+        }
+
         // 确认
         if (CONFIRM_WORDS.stream().anyMatch(w -> trimmed.equals(w) || trimmed.startsWith(w))) {
             pendingConfirmations.remove(userId);
             return executeAndReply(ctx);
         }
 
-        // 既不是确认也不是取消 → 可能是补充信息，走正常流程
-        pendingConfirmations.remove(userId);
-        return false;
+        // SSO：既非确认也非取消 → 留在确认流程，提示操作，禁止静默清 pending 掉出
+        sender.sendText(userId, """
+                还在确认中。请回复需要的服务（如攻略/车票/天气），或：
+                · 「确认」/「全都要」开始
+                · 「取消」放弃本次""");
+        return true;
     }
 
     // ──────────────────── 执行 ────────────────────
@@ -711,9 +732,12 @@ public class SkillExecutor {
             return executeAndReply(ctx);
         }
 
-        // 首次槽位补齐 → 发送确认
+        // 首次槽位补齐 → 发送确认/菜单
         if (skill != null) {
-            String confirmMsg = buildConfirmMessage(skill, ctx);
+            String confirmMsg = skill.buildConfirmMessage(ctx);
+            if (confirmMsg == null || confirmMsg.isBlank()) {
+                confirmMsg = buildConfirmMessage(skill, ctx);
+            }
             sender.sendText(userId, confirmMsg);
             ctx.markWaiting();
             pendingConfirmations.put(userId, ctx);
@@ -853,14 +877,14 @@ public class SkillExecutor {
     // ──────────────────── 确认消息 ────────────────────
 
     private String buildConfirmMessage(Skill skill, SkillContext ctx) {
-        StringBuilder sb = new StringBuilder("已为你分析需求：\n");
+        StringBuilder sb = new StringBuilder("已了解：\n");
         for (SlotSchema.SlotDef def : skill.slotSchema().slots()) {
             String value = ctx.slot(def.key());
             if (!value.isBlank()) {
-                sb.append("  • ").append(def.label()).append("：").append(value).append("\n");
+                sb.append("  • ").append(Skill.shortLabel(def.label())).append("：").append(value).append("\n");
             }
         }
-        sb.append("\n回复「确认」开始规划，回复「取消」退出。");
+        sb.append("\n回复「确认」开始，回复「取消」退出。");
         return sb.toString();
     }
 }

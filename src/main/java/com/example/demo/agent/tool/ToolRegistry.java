@@ -79,22 +79,41 @@ public class ToolRegistry {
      * @param input    工具参数
      * @return 执行结果，工具不存在则返回错误信息
      */
-    /** LlmService → 此方法 → 从 Map 取 Tool → tool.execute(userId, input) → 返回字符串结果 */
+    /**
+     * 执行指定工具（无用户原文）。
+     *
+     * @param toolName 工具名
+     * @param userId   当前用户 ID（可为 null）
+     * @param input    工具参数
+     * @return 执行结果
+     */
     public String execute(String toolName, String userId, String input) {
-        //通过工具名获取工具
+        return execute(toolName, userId, input, null);
+    }
+
+    /**
+     * 执行指定工具。
+     *
+     * @param toolName    工具名
+     * @param userId      当前用户 ID（可为 null）
+     * @param input       工具参数
+     * @param userMessage 本轮用户原文（可为 null）
+     * @return 执行结果，工具不存在则返回错误信息
+     */
+    public String execute(String toolName, String userId, String input, String userMessage) {
         Tool tool = tools.get(toolName);
         if (tool == null) {
             return "未知工具: " + toolName;
         }
         log.info("调用工具: {} → {}", toolName, input);
-        //计算工具调用时间
         long started = System.nanoTime();
         try {
-            //有传用户id则执行需要用户id的工具执行，没有则执行无需用户id的执行方法
-            return userId == null ? tool.execute(input) : tool.execute(userId, input);
+            if (userId == null) {
+                return tool.execute(input);
+            }
+            return tool.execute(userId, input, userMessage);
         } finally {
             log.info("LATENCY stage=tool tool={} toolMs={}",
-                    //最终执行，日志打印出工具调用时长
                     toolName, (System.nanoTime() - started) / 1_000_000);
         }
     }

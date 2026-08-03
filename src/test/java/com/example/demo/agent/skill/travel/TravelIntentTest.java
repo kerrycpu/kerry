@@ -30,8 +30,18 @@ class TravelIntentTest {
     }
 
     @Test
-    void shouldAskDuration_onlyForMultiDayPlanning() {
-        assertTrue(TravelIntent.shouldAskDuration("规划去广东玩 3 天"));
-        assertFalse(TravelIntent.shouldAskDuration("去广东玩"));
+    void detectMode_guideVsPlanVsExplore() {
+        assertEquals(TravelIntent.Mode.GUIDE, TravelIntent.detectMode("北京三日游攻略"));
+        assertEquals(TravelIntent.Mode.PLAN, TravelIntent.detectMode("帮我规划去广东玩 3 天"));
+        assertEquals(TravelIntent.Mode.PLAN, TravelIntent.detectMode("国庆北京5天行程"));
+        assertEquals(TravelIntent.Mode.EXPLORE, TravelIntent.detectMode("不知道去哪玩"));
+    }
+
+    @Test
+    void shouldAskDuration_notWhenAlreadyInMessage() {
+        assertFalse(TravelIntent.shouldAskDuration("规划去广东玩 3 天"));
+        assertFalse(TravelIntent.shouldAskDuration("北京三日游攻略"));
+        assertTrue(TravelIntent.shouldAskDuration("帮我规划去广东玩"));
+        assertTrue(TravelIntent.messageHasDuration("去广东玩 3 天"));
     }
 }

@@ -40,14 +40,17 @@ public final class McDonaldsIntent {
             return Optional.empty();
         }
         String m = message.trim().toLowerCase(Locale.ROOT);
-        if (containsAny(m, "领券", "麦麦省", "优惠券", "一键领")) {
+        // 先判只读：问优惠/活动 ≠ 领券/点餐
+        if (isReadOnlyQuery(message)) {
+            return Optional.empty();
+        }
+        // 领券需明确领取动作；单说「有什么优惠」算只读查询
+        if (containsAny(m, "领券", "一键领", "麦麦省")
+                || (containsAny(m, "领", "领取") && containsAny(m, "券", "优惠券"))) {
             return Optional.of(Type.BIND_COUPONS);
         }
         if (containsAny(m, "积分兑换", "积分换", "用积分")) {
             return Optional.of(Type.POINTS_REDEEM);
-        }
-        if (isReadOnlyQuery(message)) {
-            return Optional.empty();
         }
         if (isOrderInquiry(message)) {
             return Optional.of(Type.QUERY_ORDER);
@@ -56,6 +59,53 @@ public final class McDonaldsIntent {
             return Optional.of(Type.ORDER);
         }
         return Optional.empty();
+    }
+
+    /**
+     * 进行中会话是否应 clear + 新开（点餐/领券），而非 continue。
+     *
+     * @param message 用户消息
+     * @param state   当前麦当劳状态
+     * @return true 表示新开
+     */
+    public static boolean isNewOrderRequest(String message, McDonaldsSession.State state) {
+        if (message == null || message.isBlank() || state == null) {
+            return false;
+        }
+        if (state == McDonaldsSession.State.IDLE || state == McDonaldsSession.State.DONE) {
+            return false;
+        }
+        String m = message.trim();
+        if (isReadOnlyQuery(m)) {
+            return false;
+        }
+        boolean explicit = com.example.demo.agent.routing.SkillNewFlowSignals.explicitRestart(m);
+        if (explicit) {
+            Optional<Type> intent = detectNewIntent(m);
+            if (intent.isPresent() && intent.get() != Type.QUERY_ORDER) {
+                return true;
+            }
+            return containsAny(m.toLowerCase(Locale.ROOT), "点", "餐", "券", "麦当劳", "巨无霸", "麦辣");
+        }
+        // 进行中短答态：禁止 NEW（「外送」绝不能 clear + 重开点餐）
+        // 显式「重新点…」已在上方 explicitRestart 处理
+        if (state == McDonaldsSession.State.WAITING_ITEMS
+                || state == McDonaldsSession.State.WAITING_STORE
+                || state == McDonaldsSession.State.WAITING_SCENE
+                || state == McDonaldsSession.State.WAITING_ADDRESS
+                || state == McDonaldsSession.State.WAITING_ORDER_CONFIRM
+                || state == McDonaldsSession.State.WAITING_PAYMENT
+                || state == McDonaldsSession.State.WAITING_BIND_PHONE
+                || state == McDonaldsSession.State.WAITING_BIND_OTP
+                || state == McDonaldsSession.State.WAITING_BIND_TOKEN) {
+            return false;
+        }
+        Optional<Type> intent = detectNewIntent(m);
+        if (intent.isEmpty()) {
+            return false;
+        }
+        Type t = intent.get();
+        return t == Type.ORDER || t == Type.BIND_COUPONS || t == Type.POINTS_REDEEM;
     }
 
     /**
@@ -69,7 +119,18 @@ public final class McDonaldsIntent {
             return false;
         }
         String m = message.trim().toLowerCase(Locale.ROOT);
+        // 明确领取/点餐动作时不算只读
+        boolean claimCoupons = containsAny(m, "领券", "一键领")
+                || (containsAny(m, "领", "领取") && containsAny(m, "券", "优惠券"));
+        boolean orderAction = containsAny(m, "帮我点", "我要点", "下单", "来一份");
         if (containsAny(m, "活动日历", "麦麦日历", "营销活动", "有什么活动")) {
+            return true;
+        }
+        // 「有什么优惠/促销」→ Chat + mcdonalds_query，禁止误进点餐
+        if (!claimCoupons && !orderAction
+                && containsAny(m, "优惠", "促销", "打折", "特价", "满减", "便宜", "活动")
+                && (containsMcdBrand(m)
+                || containsAny(m, "有什么", "哪些", "什么", "有没有"))) {
             return true;
         }
         if (containsAny(m, "营养", "热量", "卡路里")) {
@@ -81,7 +142,8 @@ public final class McDonaldsIntent {
         if (containsAny(m, "门店", "店在哪") && containsAny(m, "麦当劳", "麦乐送", "金拱门")) {
             return true;
         }
-        if (containsAny(m, "我的券", "我的优惠券", "有哪些券") && !containsAny(m, "领券", "领取")) {
+        if (containsAny(m, "我的券", "我的优惠券", "有哪些券", "有什么券", "可领券")
+                && !containsAny(m, "领券", "一键领")) {
             return true;
         }
         if (containsAny(m, "我的积分", "积分余额", "多少积分") && !containsAny(m, "兑换", "换")) {
@@ -112,6 +174,10 @@ public final class McDonaldsIntent {
         }
         String m = message.trim();
         String lower = m.toLowerCase(Locale.ROOT);
+        // 明确打车域且无麦当劳品牌 → 不归麦当劳（避免「嘀嘀打车取消订单」误进）
+        if (containsDidiBrand(lower) && !containsMcdBrand(lower)) {
+            return false;
+        }
         if (lower.equals("我的订单") || lower.equals("看看订单") || lower.equals("查订单")) {
             return true;
         }
@@ -131,6 +197,23 @@ public final class McDonaldsIntent {
     }
 
     /**
+     * 是否为无品牌的模糊「取消订单」（需结合近期订单归属消歧）。
+     *
+     * @param message 用户消息
+     * @return true 表示裸取消、无麦当劳/滴滴品牌
+     */
+    public static boolean isAmbiguousCancelOrder(String message) {
+        if (message == null || message.isBlank()) {
+            return false;
+        }
+        String lower = message.trim().toLowerCase(Locale.ROOT);
+        if (containsMcdBrand(lower) || containsDidiBrand(lower)) {
+            return false;
+        }
+        return lower.equals("取消订单") || lower.equals("取消支付") || lower.equals("不要订单");
+    }
+
+    /**
      * 是否明确提到麦当劳品牌。
      *
      * @param message 用户消息
@@ -144,12 +227,18 @@ public final class McDonaldsIntent {
         return containsAny(lower, "麦当劳", "麦乐送", "金拱门", "mcd");
     }
 
-    private static boolean containsDidiBrand(String message) {
+    /**
+     * 是否提到打车/滴滴域（含常见错别字「嘀嘀」）。
+     *
+     * @param message 用户消息
+     * @return true 含打车相关词
+     */
+    public static boolean containsDidiBrand(String message) {
         if (message == null) {
             return false;
         }
         String lower = message.toLowerCase(Locale.ROOT);
-        return containsAny(lower, "滴滴", "打车", "叫车", "网约车", "出租车");
+        return containsAny(lower, "滴滴", "嘀嘀", "打车", "叫车", "网约车", "出租车", "didi");
     }
 
     /**
@@ -317,11 +406,13 @@ public final class McDonaldsIntent {
         if (state == McDonaldsSession.State.IDLE || state == McDonaldsSession.State.DONE) {
             return false;
         }
+        // 绑定/支付中的"防死循环"：只挡住绑定相关输入（手机号/验证码/确认），
+        // 其他任何话题都允许退出，解决"卡在麦当劳出不来"问题
         if (state == McDonaldsSession.State.WAITING_PAYMENT
                 || state == McDonaldsSession.State.WAITING_BIND_PHONE
                 || state == McDonaldsSession.State.WAITING_BIND_OTP
                 || state == McDonaldsSession.State.WAITING_BIND_TOKEN) {
-            return false;
+            return !isBindingOrPaymentReply(message);
         }
 
         String m = message.trim();
@@ -347,7 +438,8 @@ public final class McDonaldsIntent {
             return true;
         }
         if (containsAny(m.toLowerCase(Locale.ROOT),
-                "火车", "高铁", "机票", "航班", "出行规划", "旅游")) {
+                "火车", "高铁", "机票", "航班", "出行规划", "旅游", "攻略", "行程",
+                "日游", "出去玩", "去哪玩", "自由行")) {
             return true;
         }
         if (containsAny(m.toLowerCase(Locale.ROOT),
@@ -404,6 +496,9 @@ public final class McDonaldsIntent {
 
     private static boolean isOrderingFlowReply(String m, McDonaldsSession.State state) {
         String t = m.trim();
+        if (com.example.demo.agent.routing.SkillNewFlowSignals.explicitRestart(t)) {
+            return false;
+        }
         if (t.equals("菜单") || t.contains("有什么") || t.contains("卖什么")) {
             return true;
         }
@@ -435,6 +530,26 @@ public final class McDonaldsIntent {
         // 只保留麦当劳专属产品名，剔除"咖啡""可乐"等通用词，避免劫持其他工具的路由
         return containsAny(m, "麦辣", "巨无霸", "麦乐鸡", "薯条", "麦旋风", "板烧", "麦满分",
                 "麦咖啡", "开心乐园", "麦辣鸡腿堡", "麦麦", "麦乐送", "金拱门");
+    }
+
+    /**
+     * 是否仍与绑定/支付流程相关（手机号 / 验证码 / 确认 / Token）。
+     * 不匹配时允许退出当前 Skill 会话，解决"卡死"问题。
+     */
+    private static boolean isBindingOrPaymentReply(String message) {
+        if (message == null || message.isBlank()) return false;
+        String m = message.trim();
+        // 手机号（11位纯数字，或夹在追加文案中）
+        if (m.matches("\\d{11}") || m.matches("(?s).*1\\d{10}.*")) return true;
+        // 验证码（4-6位数字）
+        if (m.matches("\\d{4,6}")) return true;
+        // 确认类回复
+        if (isExplicitConfirm(m)) return true;
+        // Token 长度（64位hex）
+        if (m.matches("[A-Za-z0-9]{64}")) return true;
+        // 支付确认
+        if (containsAny(m, "支付", "付款", "买单", "结账")) return true;
+        return false;
     }
 
     private static boolean containsAny(String text, String... keywords) {

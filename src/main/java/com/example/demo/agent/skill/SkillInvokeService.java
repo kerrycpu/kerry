@@ -6,6 +6,7 @@ import com.example.demo.agent.ReplySender;
 import com.example.demo.agent.memory.ContextMemory;
 import com.example.demo.agent.memory.MemoryService;
 import com.example.demo.agent.routing.RouteDecision;
+import com.example.demo.agent.routing.SkillSessionOwnership;
 import com.example.demo.agent.skill.didi.DidiIntent;
 import com.example.demo.agent.skill.didi.DidiRideSession;
 import com.example.demo.agent.skill.didi.DidiRideSessionStore;
@@ -20,6 +21,7 @@ import org.springframework.stereotype.Service;
 
 import java.io.IOException;
 import java.util.Locale;
+import java.util.Set;
 
 /**
  * 从 Chat Tool 启动多轮 Skill 工作流。
@@ -82,6 +84,15 @@ public class SkillInvokeService {
         String normalizedAction = normalize(action);
         if (normalizedSkill.isBlank() || normalizedAction.isBlank()) {
             return "错误：缺少 skill 或 action 参数";
+        }
+
+        // SSO：同 Skill 进行中时，开新单 action 转为 continue，禁止空文本「帮我叫滴滴」重开
+        if (isStartAction(normalizedSkill, normalizedAction) && isSameSkillActive(userId, normalizedSkill)) {
+            if (userMessage == null || userMessage.isBlank()) {
+                return "错误：当前有进行中的 " + skillLabel(normalizedSkill)
+                        + " 流程。请用 action=continue 并传用户原文，或先让用户取消当前流程。";
+            }
+            normalizedAction = "continue";
         }
 
         RecordingReplySender.Wrapped wrapped = RecordingReplySender.wrap(client);
@@ -180,13 +191,45 @@ public class SkillInvokeService {
      */
     public boolean hasActiveSkillSession(String userId) {
         boolean mcdActive = mcdSessionStore.get(userId)
-                .map(McDonaldsSession::isActive)
+                .map(s -> SkillSessionOwnership.isMcdActive(s.state().name()))
                 .orElse(false);
         boolean didiActive = didiSessionStore.get(userId)
-                .map(s -> s.state() != DidiRideSession.State.IDLE && s.state() != DidiRideSession.State.DONE)
+                .map(s -> SkillSessionOwnership.isDidiActive(s.state()))
                 .orElse(false);
         boolean travelPending = travelSkillExecutor.getPendingSnapshot(userId).isPresent();
         return mcdActive || didiActive || travelPending;
+    }
+
+    /**
+     * 指定 Skill 是否进行中。
+     *
+     * @param userId 用户 ID
+     * @param skill  归一化 skill 名
+     * @return true 表示该 Skill 进行中
+     */
+    private boolean isSameSkillActive(String userId, String skill) {
+        return switch (skill) {
+            case "didi" -> didiSessionStore.get(userId)
+                    .map(s -> SkillSessionOwnership.isDidiActive(s.state()))
+                    .orElse(false);
+            case "mcdonalds" -> mcdSessionStore.get(userId)
+                    .map(s -> SkillSessionOwnership.isMcdActive(s.state().name()))
+                    .orElse(false);
+            case "travel" -> travelSkillExecutor.getPendingSnapshot(userId).isPresent();
+            default -> false;
+        };
+    }
+
+    private static boolean isStartAction(String skill, String action) {
+        if ("continue".equals(action)) {
+            return false;
+        }
+        return switch (skill) {
+            case "didi" -> "estimate".equals(action);
+            case "mcdonalds" -> Set.of("bind", "order", "coupons", "points").contains(action);
+            case "travel" -> "plan".equals(action);
+            default -> false;
+        };
     }
 
     private static String normalize(String raw) {
