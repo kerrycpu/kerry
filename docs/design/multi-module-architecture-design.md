@@ -116,7 +116,11 @@ desktop-app/   （Tauri/Vite，仓库内并列，不进 parent modules）
 
 ### Phase M5：`claw-adapter`
 
-ilink + desktop（含 Desktop*Controller）迁入同一 module 的不同子包。
+- [x] iLink（`ilink/**` + `IlinkClientProviderAdapter` + `QrController`）迁入
+- [x] desktop（`desktop/**` + Desktop*Controller + 记忆/统计/模型设置 API + CORS + BindHandler + StreamingReplySender）迁入
+- [x] `claw-adapter` 仅依赖 `claw-agent` + `claw-infra`（不依赖 `claw-domain`）
+- [x] `claw-app` 仅留 `DemoApplication` / `shell` / `KnowledgeController` / 配置资源
+- [x] `mvn -q verify` 通过
 
 ### Phase M6：收尾
 

@@ -12,6 +12,7 @@ import jakarta.annotation.PostConstruct;
 import java.sql.Connection;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.List;
 
 /**
  * Agent 执行链路追踪持久化（H2 文件库 {@code ./data/chatdb}）。
@@ -98,10 +99,26 @@ public class TraceStore {
                     SELECT COALESCE(SUM(total_latency_ms), 0) FROM agent_trace_sessions
                     WHERE user_id = ? AND created_at >= ? AND created_at < ?
                     """, Long.class, userId, from, to);
+            // Handler 分组统计
+            List<StatsSummary.HandlerBucket> handlerBuckets = db.query("""
+                    SELECT COALESCE(handler, 'unknown') AS h,
+                           COUNT(*) AS cnt,
+                           COALESCE(AVG(total_latency_ms), 0) AS avg_ms
+                    FROM agent_trace_sessions
+                    WHERE user_id = ? AND created_at >= ? AND created_at < ?
+                    GROUP BY handler ORDER BY cnt DESC
+                    """,
+                    (rs, n) -> new StatsSummary.HandlerBucket(
+                            rs.getString("h"),
+                            rs.getLong("cnt"),
+                            rs.getDouble("avg_ms")),
+                    userId, from, to);
+
             return new StatsSummary(
                     requestCount == null ? 0 : requestCount,
                     totalLatency == null ? 0L : totalLatency,
-                    0, 0, 0);
+                    0, 0, 0,
+                    handlerBuckets);
         } catch (Exception e) {
             log.warn("H2 统计查询失败 userId={}: {}", userId, e.getMessage());
             return StatsSummary.empty();
@@ -110,25 +127,36 @@ public class TraceStore {
 
     /**
      * 桌面仪表盘统计摘要。
-     *
-     * @param requestCount       请求数
-     * @param totalLatencyMs     总耗时
-     * @param promptTokens       prompt token（暂无列时为 0）
-     * @param completionTokens   completion token
-     * @param totalTokens        total token
      */
     public record StatsSummary(
             int requestCount,
             long totalLatencyMs,
             int promptTokens,
             int completionTokens,
-            int totalTokens) {
+            int totalTokens,
+            List<HandlerBucket> byHandler) {
 
-        /**
-         * @return 全 0 摘要
-         */
+        public record HandlerBucket(String handler, long requests, double avgLatencyMs) {
+            /** 友好名称 */
+            public String displayName() {
+                return switch (handler) {
+                    case "chat" -> "闲聊";
+                    case "didi" -> "滴滴";
+                    case "travel" -> "出行";
+                    case "mcdonalds" -> "麦当劳";
+                    case "culture" -> "非遗";
+                    case "help" -> "帮助";
+                    case "status" -> "状态";
+                    case "version" -> "版本";
+                    case "memory_clear" -> "记忆清除";
+                    case "desktop_bind" -> "桌面绑定";
+                    default -> handler;
+                };
+            }
+        }
+
         public static StatsSummary empty() {
-            return new StatsSummary(0, 0L, 0, 0, 0);
+            return new StatsSummary(0, 0L, 0, 0, 0, List.of());
         }
     }
 
