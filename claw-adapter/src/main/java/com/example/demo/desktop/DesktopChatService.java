@@ -136,6 +136,7 @@ public class DesktopChatService {
         }
         writeLine(writer, DesktopNdjson.status("accepted"));
         String userId = wechatUserId.get();
+        com.example.demo.agent.memory.SessionContext.setSessionId(request.sessionId());
         var sender = new DesktopStreamingReplySender(lineWriter, DELTA_CHUNK_SIZE);
         try {
             if (request.voiceOrigin()) {
@@ -155,6 +156,8 @@ public class DesktopChatService {
             log.error("桌面聊天失败 userId={}: {}", userId, e.getMessage(), e);
             writeLine(writer, DesktopNdjson.error(
                     e.getMessage() != null ? e.getMessage() : "处理失败"));
+        } finally {
+            com.example.demo.agent.memory.SessionContext.clear();
         }
     }
 

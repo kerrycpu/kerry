@@ -28,6 +28,23 @@ public class AgentTraceSession {
     @Setter
     private String finalReply;
 
+    /** 累计 token 用量（一次请求可能多次 LLM 调用）。 */
+    private int promptTokens;
+    private int completionTokens;
+
+    public void addTokenUsage(int prompt, int completion) {
+        this.promptTokens += prompt;
+        this.completionTokens += completion;
+    }
+
+    public String tokenUsageJson() {
+        int total = promptTokens + completionTokens;
+        if (total == 0) return null;
+        return "{\"prompt_tokens\":" + promptTokens
+                + ",\"completion_tokens\":" + completionTokens
+                + ",\"total_tokens\":" + total + "}";
+    }
+
     /**
      * @param userId       用户 ID
      * @param userMessage  展示用用户消息

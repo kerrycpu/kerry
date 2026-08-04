@@ -74,6 +74,12 @@ public class AgentTraceRecorder {
         text("tool", toolName + "(" + truncate(input) + ") → " + truncate(result));
     }
 
+    /** 累计本轮 Token 用量。 */
+    public void addTokenUsage(int promptTokens, int completionTokens) {
+        AgentTraceSession session = current.get();
+        if (session != null) session.addTokenUsage(promptTokens, completionTokens);
+    }
+
     /**
      * 标记链路失败。
      */

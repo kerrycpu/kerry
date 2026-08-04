@@ -12,6 +12,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.time.LocalDate;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
@@ -49,6 +50,18 @@ public class StatsController {
 
         TraceStore.StatsSummary summary = traceStore.statsByPeriod(userId.get(), start, end);
         return ResponseEntity.ok(summary);
+    }
+
+    @GetMapping("/recent")
+    public ResponseEntity<?> recent(
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+            @RequestParam(defaultValue = "30") int limit) {
+        Optional<String> userId = resolveUser(authorization);
+        if (userId.isEmpty()) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        List<TraceStore.TraceEntry> traces = traceStore.recentTraces(userId.get(), Math.min(limit, 100));
+        return ResponseEntity.ok(Map.of("traces", traces));
     }
 
     private Optional<String> resolveUser(String authorization) {

@@ -49,22 +49,27 @@ public class LlmClient {
 
     private final ObjectMapper objectMapper;
     private final RestTemplate restTemplate = new RestTemplate();
+    private final ModelConfigStore modelConfigStore;
 
-    public LlmClient(ObjectMapper objectMapper) {
+    public LlmClient(ObjectMapper objectMapper, ModelConfigStore modelConfigStore) {
         this.objectMapper = objectMapper;
+        this.modelConfigStore = modelConfigStore;
     }
 
-    public LlmResponse call(String prompt) { return call(prompt, null, null); }
-    public LlmResponse call(String prompt, byte[] imageBytes) { return call(prompt, imageBytes, null); }
+    public LlmResponse call(String prompt) { return call(null, prompt, null, null); }
+    public LlmResponse call(String prompt, byte[] imageBytes) { return call(null, prompt, imageBytes, null); }
+    public LlmResponse call(String prompt, byte[] imageBytes, List<Map<String, Object>> tools) {
+        return call(null, prompt, imageBytes, tools);
+    }
 
     /** LlmService → 此方法 → 组装 HTTP 请求体（含 tools 数组）→ POST API → 返回 LlmResponse */
-    public LlmResponse call(String prompt, byte[] imageBytes, List<Map<String, Object>> tools) {
+    public LlmResponse call(String userId, String prompt, byte[] imageBytes, List<Map<String, Object>> tools) {
         long started = System.nanoTime();
         boolean v = imageBytes != null;
-        String key = v ? visionApiKey : textApiKey;
-        String url = v ? visionApiUrl : textApiUrl;
-        String model = v ? visionModel : textModel;
-        boolean think = v ? visionEnableThinking : textEnableThinking;
+        String key = resolve(userId, v ? "vision.api.key" : "text.api.key", v ? visionApiKey : textApiKey);
+        String url = resolve(userId, v ? "vision.api.url" : "text.api.url", v ? visionApiUrl : textApiUrl);
+        String model = resolve(userId, v ? "vision.model" : "text.model", v ? visionModel : textModel);
+        boolean think = resolve(userId, v ? "vision.enable-thinking" : "text.enable-thinking", v ? visionEnableThinking : textEnableThinking);
 
         try {
             if (key.isBlank()) throw new IllegalStateException(v ? "未配置视觉模型" : "未配置文本模型");
@@ -99,20 +104,14 @@ public class LlmClient {
             byte[] imageBytes,
             List<Map<String, Object>> tools,
             Consumer<String> onDelta) {
-        return streamCall(prompt, imageBytes, tools, onDelta, null);
+        return streamCall(null, prompt, imageBytes, tools, onDelta, null);
     }
 
     /**
-     * 流式调用（含思考增量）。
-     *
-     * @param prompt      用户/系统拼好的 prompt
-     * @param imageBytes  视觉输入；纯文本时 null
-     * @param tools       OpenAI tools；可为 null
-     * @param onDelta     正文增量
-     * @param onThinking  思考增量（{@code reasoning_content} 等）
-     * @return 聚合后的完整响应
+     * 流式调用（含思考增量，含 userId 以支持用户级模型偏好）。
      */
     public LlmResponse streamCall(
+            String userId,
             String prompt,
             byte[] imageBytes,
             List<Map<String, Object>> tools,
@@ -120,10 +119,10 @@ public class LlmClient {
             Consumer<String> onThinking) {
         long started = System.nanoTime();
         boolean v = imageBytes != null;
-        String key = v ? visionApiKey : textApiKey;
-        String url = v ? visionApiUrl : textApiUrl;
-        String model = v ? visionModel : textModel;
-        boolean think = v ? visionEnableThinking : textEnableThinking;
+        String key = resolve(userId, v ? "vision.api.key" : "text.api.key", v ? visionApiKey : textApiKey);
+        String url = resolve(userId, v ? "vision.api.url" : "text.api.url", v ? visionApiUrl : textApiUrl);
+        String model = resolve(userId, v ? "vision.model" : "text.model", v ? visionModel : textModel);
+        boolean think = resolve(userId, v ? "vision.enable-thinking" : "text.enable-thinking", v ? visionEnableThinking : textEnableThinking);
 
         try {
             if (key.isBlank()) throw new IllegalStateException(v ? "未配置视觉模型" : "未配置文本模型");
@@ -271,6 +270,7 @@ public class LlmClient {
             throws Exception {
         StringBuilder content = new StringBuilder();
         Map<Integer, ToolCallAcc> toolAcc = new TreeMap<>();
+        LlmResponse.TokenUsage usage = null;
         String line;
         while ((line = reader.readLine()) != null) {
             if (line.isBlank()) {
@@ -290,6 +290,11 @@ public class LlmClient {
             JsonNode err = root.path("error");
             if (!err.isMissingNode()) {
                 throw new IllegalStateException("LLM错误: " + err.path("message").asText());
+            }
+            // 部分模型在非最后一帧也带 usage；始终取最后一次出现的
+            LlmResponse.TokenUsage chunkUsage = parseUsage(root);
+            if (chunkUsage != null) {
+                usage = chunkUsage;
             }
             JsonNode delta = root.path("choices").path(0).path("delta");
             if (delta.isMissingNode() || delta.isNull()) {
@@ -339,12 +344,14 @@ public class LlmClient {
                         acc.name != null ? acc.name : "",
                         acc.arguments.toString()));
             }
-            return LlmResponse.toolCalls(list);
+            log.info("TOKEN parseSseStream tool_calls: usage={}", usage);
+            return LlmResponse.toolCalls(list, usage);
         }
         if (content.isEmpty()) {
             throw new IllegalStateException("LLM 流式响应无 content 也无 tool_calls");
         }
-        return LlmResponse.text(content.toString());
+        log.info("TOKEN parseSseStream text: usage={}", usage);
+        return LlmResponse.text(content.toString(), usage);
     }
 
     private static String firstNonBlank(String... values) {
@@ -371,6 +378,9 @@ public class LlmClient {
         JsonNode err = root.path("error");
         if (!err.isMissingNode()) throw new IllegalStateException("LLM错误: " + err.path("message").asText());
 
+        LlmResponse.TokenUsage usage = parseUsage(root);
+        log.info("TOKEN parse (non-streaming): usage={}", usage);
+
         JsonNode msg = root.path("choices").path(0).path("message");
         JsonNode tcs = msg.path("tool_calls");
         if (tcs.isArray() && !tcs.isEmpty()) {
@@ -379,19 +389,50 @@ public class LlmClient {
                 JsonNode fn = tc.path("function");
                 list.add(new LlmResponse.ToolCall(tc.path("id").asText(), fn.path("name").asText(), fn.path("arguments").asText()));
             }
-            return LlmResponse.toolCalls(list);
+            return LlmResponse.toolCalls(list, usage);
         }
         String c = msg.path("content").asText(null);
         if (c == null || c.isBlank()) throw new IllegalStateException("LLM 响应无 content 也无 tool_calls");
-        return LlmResponse.text(c);
+        return LlmResponse.text(c, usage);
+    }
+
+    private static LlmResponse.TokenUsage parseUsage(JsonNode root) {
+        JsonNode usageNode = root.path("usage");
+        if (usageNode.isMissingNode()) return null;
+        int prompt = usageNode.path("prompt_tokens").asInt(0);
+        int completion = usageNode.path("completion_tokens").asInt(0);
+        int total = usageNode.path("total_tokens").asInt(0);
+        if (prompt == 0 && completion == 0 && total == 0) return null;
+        return new LlmResponse.TokenUsage(prompt, completion, total);
     }
 
     private long elapsed(long s) { return (System.nanoTime() - s) / 1_000_000; }
 
-    public record LlmResponse(String content, List<ToolCall> toolCalls) {
+    private String resolve(String userId, String key, String defaultValue) {
+        if (userId == null) return defaultValue;
+        return modelConfigStore.getOrDefault(userId, key, defaultValue);
+    }
+
+    private boolean resolve(String userId, String key, boolean defaultValue) {
+        if (userId == null) return defaultValue;
+        return modelConfigStore.getOrDefault(userId, key, defaultValue);
+    }
+
+    public record LlmResponse(String content, List<ToolCall> toolCalls, TokenUsage usage) {
         public record ToolCall(String id, String name, String arguments) {}
-        public static LlmResponse text(String c) { return new LlmResponse(c, List.of()); }
-        public static LlmResponse toolCalls(List<ToolCall> calls) { return new LlmResponse(null, calls); }
+        public record TokenUsage(int promptTokens, int completionTokens, int totalTokens) {
+            public TokenUsage add(TokenUsage other) {
+                if (other == null) return this;
+                return new TokenUsage(
+                        this.promptTokens + other.promptTokens,
+                        this.completionTokens + other.completionTokens,
+                        this.totalTokens + other.totalTokens);
+            }
+        }
+        public static LlmResponse text(String c) { return new LlmResponse(c, List.of(), null); }
+        public static LlmResponse text(String c, TokenUsage u) { return new LlmResponse(c, List.of(), u); }
+        public static LlmResponse toolCalls(List<ToolCall> calls) { return new LlmResponse(null, calls, null); }
+        public static LlmResponse toolCalls(List<ToolCall> calls, TokenUsage u) { return new LlmResponse(null, calls, u); }
         public boolean hasToolCalls() { return !toolCalls.isEmpty(); }
     }
 }

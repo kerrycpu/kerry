@@ -93,7 +93,7 @@ export default function BindGate({ apiBase, onBound }: BindGateProps) {
       if (cancelledRef.current) return;
       const message =
         err instanceof TypeError && err.message === 'Failed to fetch'
-          ? '连不上后端。请先启动：mvn spring-boot:run'
+          ? '连不上后端。请先启动：mvn -pl claw-app -am spring-boot:run'
           : err instanceof Error
             ? err.message
             : '创建绑定会话失败';

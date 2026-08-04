@@ -6,6 +6,7 @@ import BallShell from './BallShell';
 import BindGate from './BindGate';
 import HomeShell from './HomeShell';
 import { TOKEN_KEY, loadToken } from './desktopAuth';
+import { apiBase as resolveApiBase } from './services/api';
 import './index.css';
 
 function isTauriRuntime(): boolean {
@@ -36,13 +37,6 @@ function isHomeView(): boolean {
   } catch {
     return false;
   }
-}
-
-function resolveApiBase(): string {
-  return (
-    import.meta.env.VITE_API_BASE_URL ||
-    (isTauriRuntime() ? 'http://127.0.0.1:8080' : '')
-  );
 }
 
 /**

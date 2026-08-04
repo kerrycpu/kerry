@@ -10,6 +10,13 @@ export default defineConfig({
     port: 5173,
     strictPort: true,
     host: host || false,
+    // 浏览器未设 VITE_API_BASE_URL 时可用相对路径；默认前端已直连 8080
+    proxy: {
+      '/api': {
+        target: 'http://127.0.0.1:8080',
+        changeOrigin: true,
+      },
+    },
     hmr: host
       ? {
           protocol: 'ws',

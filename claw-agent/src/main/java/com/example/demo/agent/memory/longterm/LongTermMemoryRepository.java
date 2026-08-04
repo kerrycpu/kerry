@@ -99,6 +99,11 @@ public interface LongTermMemoryRepository {
         return false;
     }
 
+    /** 修改记忆事实文本（校验归属用户）。 */
+    default boolean updateById(String userId, long id, String newFact) {
+        return false;
+    }
+
     /**
      * 长期记忆条目（桌面列表）。
      *

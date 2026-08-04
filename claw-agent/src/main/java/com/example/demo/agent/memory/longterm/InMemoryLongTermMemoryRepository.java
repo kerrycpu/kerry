@@ -65,6 +65,18 @@ public final class InMemoryLongTermMemoryRepository implements LongTermMemoryRep
     }
 
     @Override
+    public boolean updateById(String userId, long id, String newFact) {
+        for (int i = 0; i < store.size(); i++) {
+            Entry e = store.get(i);
+            if (e.id == id && e.userId.equals(userId)) {
+                store.set(i, new Entry(e.id, e.userId, newFact, e.embedding, e.type, e.createdAt));
+                return true;
+            }
+        }
+        return false;
+    }
+
+    @Override
     public boolean deleteById(String userId, long id) {
         return store.removeIf(entry -> entry.id == id && entry.userId.equals(userId));
     }

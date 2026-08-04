@@ -6,6 +6,7 @@ import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.init.ScriptUtils;
 import org.springframework.stereotype.Component;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 import jakarta.annotation.PostConstruct;
@@ -45,6 +46,12 @@ public class TraceStore {
                 ScriptUtils.executeSqlScript(connection, new ClassPathResource("schema.sql"));
                 return null;
             });
+            // 兼容旧表：H2 ALTER TABLE ADD COLUMN IF NOT EXISTS 未必支持，手动兜底
+            try {
+                db.execute("ALTER TABLE agent_trace_sessions ADD COLUMN token_usage_json CLOB");
+            } catch (Exception ignored) {
+                // 列已存在则忽略
+            }
             log.info("H2 Trace 表结构初始化完成");
         } catch (Exception e) {
             log.error("H2 Trace 表结构初始化失败: {}", e.getMessage(), e);
@@ -57,11 +64,13 @@ public class TraceStore {
     public void saveTraceSession(AgentTraceSession session) {
         try {
             String eventsJson = objectMapper.writeValueAsString(session.events());
+            String tokenJson = session.tokenUsageJson();
+            log.info("TOKEN saveTraceSession userId={} tokenJson={}", session.getUserId(), tokenJson);
             db.update("""
                     INSERT INTO agent_trace_sessions
                     (user_id, user_message, message_type, handler, status,
-                     final_reply, total_latency_ms, events)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                     final_reply, total_latency_ms, events, token_usage_json)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     session.getUserId(),
                     session.getUserMessage(),
@@ -70,7 +79,8 @@ public class TraceStore {
                     session.getStatus(),
                     session.getFinalReply(),
                     session.totalLatencyMs(),
-                    eventsJson);
+                    eventsJson,
+                    tokenJson);
         } catch (Exception e) {
             log.error("H2 链路追踪写入失败 userId={}: {}", session.getUserId(), e.getMessage(), rootCause(e));
         }
@@ -114,10 +124,26 @@ public class TraceStore {
                             rs.getDouble("avg_ms")),
                     userId, from, to);
 
+            // Token 聚合：读 CLOB，Java 解析（避免 H2 JSON_VALUE 兼容问题）
+            List<String> tokenJsons = db.queryForList("""
+                    SELECT token_usage_json FROM agent_trace_sessions
+                    WHERE user_id = ? AND token_usage_json IS NOT NULL
+                    AND created_at >= ? AND created_at < ?
+                    """, String.class, userId, from, to);
+            long prompt = 0, completion = 0;
+            for (String json : tokenJsons) {
+                try {
+                    JsonNode node = objectMapper.readTree(json);
+                    prompt += node.path("prompt_tokens").asLong(0);
+                    completion += node.path("completion_tokens").asLong(0);
+                } catch (Exception ignored) {
+                }
+            }
+
             return new StatsSummary(
                     requestCount == null ? 0 : requestCount,
                     totalLatency == null ? 0L : totalLatency,
-                    0, 0, 0,
+                    (int) prompt, (int) completion, (int) (prompt + completion),
                     handlerBuckets);
         } catch (Exception e) {
             log.warn("H2 统计查询失败 userId={}: {}", userId, e.getMessage());
@@ -137,26 +163,72 @@ public class TraceStore {
             List<HandlerBucket> byHandler) {
 
         public record HandlerBucket(String handler, long requests, double avgLatencyMs) {
-            /** 友好名称 */
-            public String displayName() {
-                return switch (handler) {
-                    case "chat" -> "闲聊";
-                    case "didi" -> "滴滴";
-                    case "travel" -> "出行";
-                    case "mcdonalds" -> "麦当劳";
-                    case "culture" -> "非遗";
-                    case "help" -> "帮助";
-                    case "status" -> "状态";
-                    case "version" -> "版本";
-                    case "memory_clear" -> "记忆清除";
-                    case "desktop_bind" -> "桌面绑定";
-                    default -> handler;
-                };
-            }
+            public String displayName() { return friendlyHandler(handler); }
         }
 
         public static StatsSummary empty() {
             return new StatsSummary(0, 0L, 0, 0, 0, List.of());
+        }
+    }
+
+    /** 最近调用记录条目。 */
+    public record TraceEntry(
+            long id,
+            String userMessage,
+            String messageType,
+            String handler,
+            String status,
+            long totalLatencyMs,
+            String createdAt) {
+        public String displayHandler() {
+            return friendlyHandler(handler);
+        }
+    }
+
+    public static String friendlyHandler(String handler) {
+        if (handler == null) return "未知";
+        return switch (handler) {
+            case "chat" -> "闲聊";
+            case "didi" -> "滴滴";
+            case "travel" -> "出行";
+            case "mcdonalds" -> "麦当劳";
+            case "culture" -> "非遗";
+            case "help" -> "帮助";
+            case "status" -> "状态";
+            case "version" -> "版本";
+            case "memory_clear" -> "记忆清除";
+            case "desktop_bind" -> "桌面绑定";
+            default -> handler;
+        };
+    }
+
+    /**
+     * 查询用户最近 N 条调用记录。
+     */
+    public List<TraceEntry> recentTraces(String userId, int limit) {
+        if (userId == null || userId.isBlank()) return List.of();
+        try {
+            return db.query("""
+                    SELECT id, user_message, message_type, handler, status,
+                           total_latency_ms,
+                           TO_CHAR(created_at, 'YYYY-MM-DD HH24:MI:SS') AS created_at
+                    FROM agent_trace_sessions
+                    WHERE user_id = ?
+                    ORDER BY created_at DESC
+                    LIMIT ?
+                    """,
+                    (rs, n) -> new TraceEntry(
+                            rs.getLong("id"),
+                            rs.getString("user_message"),
+                            rs.getString("message_type"),
+                            rs.getString("handler"),
+                            rs.getString("status"),
+                            rs.getLong("total_latency_ms"),
+                            rs.getString("created_at")),
+                    userId, limit);
+        } catch (Exception e) {
+            log.warn("H2 最近记录查询失败 userId={}: {}", userId, e.getMessage());
+            return List.of();
         }
     }
 

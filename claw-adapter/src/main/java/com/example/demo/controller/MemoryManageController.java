@@ -9,6 +9,8 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -34,38 +36,53 @@ public class MemoryManageController {
     }
 
     /**
-     * 分页列出当前用户全部长期记忆。
+     * 分页列出当前用户记忆（可选按 type 过滤）。
      */
     @GetMapping
     public ResponseEntity<?> list(
             @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
             @RequestParam(defaultValue = "0") int offset,
-            @RequestParam(defaultValue = "50") int limit) {
+            @RequestParam(defaultValue = "50") int limit,
+            @RequestParam(required = false) String type) {
         Optional<String> userId = resolveUser(authorization);
-        if (userId.isEmpty()) {
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
-        }
-        List<MemoryEntry> entries = memoryRepo.listByUser(userId.get(), offset, limit);
-        int total = memoryRepo.countByUser(userId.get());
-        return ResponseEntity.ok(Map.of("entries", entries, "total", total));
+        if (userId.isEmpty()) return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        List<MemoryEntry> all = memoryRepo.listByUser(userId.get(), 0, Integer.MAX_VALUE);
+        // 按类型过滤
+        List<MemoryEntry> filtered = type != null
+                ? all.stream().filter(e -> type.equals(e.type())).toList()
+                : all;
+        int total = filtered.size();
+        int from = Math.min(offset, total);
+        int to = Math.min(offset + limit, total);
+        List<MemoryEntry> page = filtered.subList(from, to);
+        return ResponseEntity.ok(Map.of("entries", page, "total", total));
     }
 
-    /**
-     * 删除指定记忆条目。
-     */
+    /** 修改记忆事实文本。 */
+    @PutMapping("/{id}")
+    public ResponseEntity<?> update(
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+            @PathVariable long id,
+            @RequestBody Map<String, String> body) {
+        Optional<String> userId = resolveUser(authorization);
+        if (userId.isEmpty()) return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        String fact = body.get("fact");
+        if (fact == null || fact.isBlank()) return ResponseEntity.badRequest().body(Map.of("error", "fact 不能为空"));
+        boolean ok = memoryRepo.updateById(userId.get(), id, fact);
+        return ok ? ResponseEntity.ok(Map.of("updated", true))
+                : ResponseEntity.notFound().build();
+    }
+
+    /** 删除指定记忆条目。 */
     @DeleteMapping("/{id}")
     public ResponseEntity<?> delete(
             @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
             @PathVariable long id) {
         Optional<String> userId = resolveUser(authorization);
-        if (userId.isEmpty()) {
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
-        }
+        if (userId.isEmpty()) return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         boolean deleted = memoryRepo.deleteById(userId.get(), id);
-        if (deleted) {
-            return ResponseEntity.ok(Map.of("deleted", true));
-        }
-        return ResponseEntity.notFound().build();
+        return deleted ? ResponseEntity.ok(Map.of("deleted", true))
+                : ResponseEntity.notFound().build();
     }
 
     /**

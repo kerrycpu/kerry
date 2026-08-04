@@ -1545,3 +1545,137 @@ button.home-user-btn.active {
 .app.shell-home .header {
   display: none;
 }
+
+/* ========== 以下为新增 UI 样式 ========== */
+
+/* ── 侧栏导航链接 ── */
+.home-nav-links { flex:1; display:flex; flex-direction:column; gap:2px; padding:8px 4px; overflow-y:auto; }
+.home-nav-link { width:100%; border:none; background:transparent; color:#2f2f2f; border-radius:10px; padding:10px 12px; font-size:0.88rem; text-align:left; cursor:pointer; display:flex; align-items:center; gap:10px; transition:background 0.12s ease; }
+.home-nav-link:hover { background:#ececec; }
+.home-nav-link.active { background:#e5e5e5; font-weight:500; }
+.nav-icon { font-size:1rem; width:24px; text-align:center; flex-shrink:0; }
+.nav-label { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+
+/* ── 会话删除 ── */
+.session-row { position:relative; display:flex; align-items:center; }
+.session-row button { flex:1; }
+.session-del { position:absolute; right:6px; top:50%; transform:translateY(-50%); width:22px!important; height:22px!important; border:none!important; border-radius:50%!important; background:transparent!important; color:#aaa!important; font-size:10px!important; cursor:pointer; display:flex; align-items:center; justify-content:center; opacity:0; transition:opacity 0.12s; padding:0!important; }
+.session-row:hover .session-del { opacity:1; }
+.session-del:hover { background:#e0e0e0!important; color:#666!important; }
+
+/* ── 通用视图 ── */
+.view { flex:1; min-height:0; overflow-y:auto; padding:28px 40px 32px; background:#fff; }
+.view-header { display:flex; align-items:baseline; gap:12px; margin-bottom:24px; }
+.view-header h2 { margin:0; font-size:1.25rem; font-weight:600; color:#1a1a1a; }
+.view-subtitle { font-size:0.85rem; color:#8a8a8a; }
+.view-loading { color:#8a8a8a; font-size:0.9rem; }
+.view-error { color:#c62828; font-size:0.9rem; }
+.view-empty { color:#9b9b9b; font-size:0.95rem; text-align:center; padding:60px 20px; }
+
+/* ── Tab 切换 ── */
+.tab-bar { display:flex; gap:0; border-bottom:2px solid #ececec; margin-bottom:20px; }
+.tab-btn { border:none; background:transparent; color:#888; font-size:0.88rem; padding:10px 20px; cursor:pointer; border-bottom:2px solid transparent; margin-bottom:-2px; transition:color 0.12s, border-color 0.12s; }
+.tab-btn:hover { color:#444; }
+.tab-btn.active { color:#1a1a1a; font-weight:600; border-bottom-color:#1a1a1a; }
+
+/* ── 仪表盘 ── */
+.period-tabs { display:flex; gap:4px; background:#f0f0f0; border-radius:8px; padding:3px; }
+.period-tabs button { border:none; background:transparent; color:#666; border-radius:6px; padding:6px 14px; font-size:0.82rem; cursor:pointer; transition:background 0.12s; }
+.period-tabs button.active { background:#fff; color:#1a1a1a; font-weight:500; box-shadow:0 1px 3px rgba(0,0,0,0.08); }
+.stat-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(180px,1fr)); gap:16px; margin-bottom:28px; }
+.stat-card { background:#f8f8f8; border:1px solid #ececec; border-radius:14px; padding:20px; }
+.stat-title { font-size:0.8rem; color:#8a8a8a; margin-bottom:6px; }
+.stat-value { font-size:1.6rem; font-weight:600; color:#1a1a1a; }
+.stat-unit { font-size:0.85rem; font-weight:400; color:#8a8a8a; }
+.stat-section { margin-bottom:24px; }
+.stat-section h3 { margin:0 0 12px; font-size:0.95rem; font-weight:600; color:#444; }
+.bar-row { display:flex; align-items:center; gap:10px; margin-bottom:8px; }
+.bar-label { width:90px; font-size:0.82rem; color:#666; text-align:right; flex-shrink:0; }
+.bar-track { flex:1; height:18px; background:#ececec; border-radius:9px; overflow:hidden; }
+.bar-fill { height:100%; background:#1a1a1a; border-radius:9px; min-width:4px; transition:width 0.4s ease; }
+.bar-fill-alt { background:#6b8fb5; }
+.bar-value { width:60px; font-size:0.82rem; color:#444; flex-shrink:0; }
+.stat-list { margin:0; padding:0; }
+.stat-row { display:flex; align-items:center; justify-content:space-between; padding:8px 0; border-bottom:1px solid #f4f4f4; }
+.stat-row dt { font-size:0.85rem; color:#666; }
+.stat-row dd { margin:0; font-size:0.85rem; color:#1a1a1a; display:flex; gap:12px; align-items:center; }
+.stat-primary { font-weight:500; }
+.stat-secondary { font-size:0.78rem; color:#8a8a8a; }
+
+/* ── 调用日志 ── */
+.log-row { padding:12px 0; border-bottom:1px solid #f2f2f2; }
+.log-row.log-fail { background:#fff8f6; margin:0 -16px; padding-left:16px; padding-right:16px; }
+.log-meta { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:4px; }
+.log-tag { font-size:0.68rem; font-weight:600; text-transform:uppercase; color:#8a8a8a; background:#f0f0f0; padding:2px 6px; border-radius:3px; }
+.log-tag-image { background:#fce4ec; color:#c62856; }
+.log-tag-voice { background:#e8f5e9; color:#2e7d32; }
+.log-tag-file { background:#fff3e0; color:#e65100; }
+.log-handler { font-size:0.82rem; font-weight:500; color:#444; }
+.log-time { font-size:0.75rem; color:#aaa; margin-left:auto; }
+.log-latency { font-size:0.8rem; color:#6b8fb5; font-weight:500; font-family:'SF Mono','Cascadia Code','Consolas',monospace; }
+.log-fail-tag { font-size:0.7rem; color:#c62828; background:#ffebee; padding:2px 6px; border-radius:3px; }
+.log-msg { font-size:0.85rem; color:#555; line-height:1.5; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:100%; }
+
+/* ── 记忆空间 ── */
+.memory-card { display:flex; align-items:flex-start; gap:10px; padding:14px 0; border-bottom:1px solid #f0f0f0; }
+.memory-body { flex:1; min-width:0; }
+.memory-meta { display:flex; align-items:center; gap:8px; margin-bottom:4px; }
+.memory-type { font-size:0.72rem; font-weight:500; text-transform:uppercase; color:#8a8a8a; background:#f0f0f0; padding:2px 8px; border-radius:4px; }
+.memory-type-profile { background:#e3f0ff; color:#3a6fb5; }
+.memory-type-workflow { background:#fff0e6; color:#b5723a; }
+.memory-type-docs { background:#e8f5e9; color:#2e7d32; }
+.memory-time { font-size:0.75rem; color:#aaa; }
+.memory-fact { margin:0; font-size:0.9rem; line-height:1.55; color:#333; cursor:pointer; border-radius:6px; padding:4px 6px; margin-left:-6px; word-break:break-word; transition:background 0.12s; }
+.memory-fact:hover { background:#f4f4f4; }
+.memory-edit textarea { width:100%; border:1px solid #ccc; border-radius:8px; padding:8px 10px; font:inherit; font-size:0.9rem; line-height:1.5; resize:vertical; outline:none; }
+.memory-edit textarea:focus { border-color:#888; }
+.memory-edit-actions { display:flex; gap:8px; margin-top:6px; }
+.memory-del { border:none; background:transparent; cursor:pointer; font-size:0.78rem; padding:2px 6px; color:#bbb; border-radius:4px; flex-shrink:0; margin-top:1px; }
+.memory-del:hover { color:#c62828; background:#fff0f0; }
+.memory-actions { display:flex; gap:8px; margin-bottom:20px; flex-wrap:wrap; align-items:center; }
+
+/* ── 通用组件 ── */
+.btn-sm { border:1px solid #e0e0e0; background:#fff; border-radius:8px; padding:6px 12px; font-size:0.8rem; cursor:pointer; color:#555; transition:background 0.12s; }
+.btn-sm:hover { background:#f3f3f3; }
+.btn-refresh { color:#444; }
+.btn-danger { border:1px solid #e0c0c0; background:#fff; color:#c62828; border-radius:8px; padding:8px 16px; font-size:0.85rem; cursor:pointer; }
+.btn-danger:hover { background:#fff0f0; }
+.pagination { display:flex; align-items:center; justify-content:center; gap:16px; padding:24px 0; font-size:0.85rem; color:#666; }
+.pagination button { border:1px solid #e0e0e0; background:#fff; border-radius:8px; padding:6px 14px; font-size:0.82rem; cursor:pointer; }
+.pagination button:disabled { opacity:0.4; cursor:not-allowed; }
+.pagination button:hover:not(:disabled) { background:#f3f3f3; }
+
+/* ── 设置页 ── */
+.edit-form { margin-top:12px; }
+.edit-group { margin-bottom:16px; }
+.edit-group h4 { margin:0 0 8px; font-size:0.85rem; font-weight:600; color:#555; }
+.edit-label { display:flex; flex-direction:column; gap:4px; font-size:0.8rem; color:#666; margin-bottom:10px; }
+.edit-label input { border:1px solid #ddd; border-radius:8px; padding:8px 10px; font-size:0.9rem; outline:none; }
+.edit-label input:focus { border-color:#aaa; }
+.edit-exist { color:#6b8fb5; font-size:0.75rem; }
+.edit-actions { display:flex; align-items:center; gap:10px; margin-top:8px; }
+.edit-ok { color:#2e7d32; font-size:0.82rem; }
+.settings-section { margin-bottom:28px; }
+.settings-section h3 { margin:0 0 12px; padding-bottom:8px; border-bottom:1px solid #ececec; font-size:0.95rem; font-weight:600; color:#444; }
+.config-row { display:flex; align-items:center; justify-content:space-between; padding:10px 0; font-size:0.9rem; }
+.config-label { color:#666; }
+.config-value { color:#1a1a1a; font-weight:500; max-width:60%; text-align:right; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.settings-row { display:flex; align-items:center; justify-content:space-between; padding:10px 0; font-size:0.9rem; }
+.settings-label { color:#666; }
+.settings-value { font-size:0.82rem; color:#888; font-family:'SF Mono','Cascadia Code','Consolas',monospace; }
+.settings-hint { margin:0 0 12px; font-size:0.82rem; color:#999; line-height:1.5; }
+.settings-confirm { display:flex; flex-direction:column; gap:10px; }
+
+/* ── 能力总览 ── */
+.capability-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(280px,1fr)); gap:10px; }
+.capability-card { background:#f8f8f8; border:1px solid #ececec; border-radius:12px; padding:14px 16px; }
+.capability-name { font-weight:600; font-size:0.9rem; color:#1a1a1a; margin-bottom:4px; font-family:'SF Mono','Cascadia Code','Consolas',monospace; }
+.capability-desc { font-size:0.82rem; color:#666; line-height:1.5; margin-bottom:6px; }
+.capability-tag { display:inline-block; font-size:0.7rem; padding:2px 8px; border-radius:4px; background:#e5e5e5; color:#555; margin-right:4px; margin-top:2px; }
+.capability-tag.keyword { background:#e3f0ff; color:#3a6fb5; }
+.capability-keywords { display:flex; flex-wrap:wrap; gap:4px; margin-top:4px; }
+
+/* ── Markdown 代码块 ── */
+.md-code-block { background:#1e1e1e; color:#d4d4d4; border-radius:10px; padding:14px 16px; margin:10px 0; overflow-x:auto; font-size:0.82rem; line-height:1.6; white-space:pre; word-break:normal; }
+.md-code-block code { background:none; padding:0; font-family:'SF Mono','Cascadia Code','Consolas','Menlo',monospace; color:inherit; font-size:inherit; }
+.md-code-inline { background:#f0f0f0; color:#c7254e; border-radius:4px; padding:2px 6px; font-size:0.85em; font-family:'SF Mono','Cascadia Code','Consolas','Menlo',monospace; }

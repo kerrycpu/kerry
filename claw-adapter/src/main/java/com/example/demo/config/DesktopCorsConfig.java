@@ -18,7 +18,7 @@ public class DesktopCorsConfig implements WebMvcConfigurer {
                         "http://127.0.0.1:*",
                         "tauri://localhost",
                         "http://tauri.localhost")
-                .allowedMethods("GET", "POST", "PUT", "OPTIONS")
+                .allowedMethods("GET", "POST", "PUT", "DELETE", "OPTIONS")
                 .allowedHeaders("*");
     }
 }

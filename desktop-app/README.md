@@ -14,7 +14,7 @@ Tauri 形态为**三窗口 + 双启动入口**：始终置顶悬浮球（`main`�
 
 ### 1. 配置手机可访问的后端地址
 
-在 `src/main/resources/application-local.properties`（已 gitignore）设置：
+在 `claw-app/src/main/resources/application-local.properties`（已 gitignore）设置：
 
 ```properties
 desktop.bind.public-base-url=http://192.168.x.x:8080
@@ -25,9 +25,9 @@ desktop.bind.public-base-url=http://192.168.x.x:8080
 ### 2. 启动后端与桌面主应用
 
 ```powershell
-# 终端 1：后端
+# 终端 1：后端（多模块）
 cd D:\xly\306-token
-mvn spring-boot:run
+mvn -pl claw-app -am spring-boot:run
 
 # 终端 2：球 + 主界面
 cd D:\xly\306-token\desktop-app
@@ -53,7 +53,7 @@ npm run tauri:dev:home
 
 ```powershell
 cd D:\xly\306-token
-mvn spring-boot:run
+mvn -pl claw-app -am spring-boot:run
 ```
 
 2. 启动前端：
@@ -77,7 +77,7 @@ npm run dev
 
 ```powershell
 cd D:\xly\306-token
-mvn spring-boot:run
+mvn -pl claw-app -am spring-boot:run
 ```
 
 ### 入口 A：仅悬浮球

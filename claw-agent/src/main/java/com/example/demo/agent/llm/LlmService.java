@@ -113,11 +113,12 @@ public class LlmService {
 
                 LlmResponse response;
                 try {
-                    response = invokeModel(prompt, tools, onTextDelta, onThinkingDelta);
+                    response = invokeModel(userId, prompt, tools, onTextDelta, onThinkingDelta);
                 } finally {
                     log.info("LATENCY stage=llm_round round={} llmRoundMs={}",
                             round + 1, elapsed(roundStarted));
                 }
+                recordTokenUsage(response);
 
                 if (response.hasToolCalls()) {
                     boolean anyExecuted = false;
@@ -161,7 +162,8 @@ public class LlmService {
                             }
                             log.info("连续均为重复工具调用，直接生成回复");
                             String finalPrompt = buildFinalPrompt(userMessage, toolResults);
-                            LlmResponse finalResp = invokeModel(finalPrompt, null, onTextDelta, onThinkingDelta);
+                            LlmResponse finalResp = invokeModel(userId, finalPrompt, null, onTextDelta, onThinkingDelta);
+                            recordTokenUsage(finalResp);
                             traceRecorder.text("llm_reply", finalResp.content());
                             memoryService.append(userId, userMessage, finalResp.content());
                             persistWorkMemory(userId, userMessage, toolResults);
@@ -192,7 +194,8 @@ public class LlmService {
                 traceRecorder.mark("llm_max");
             }
             String finalPrompt = buildFinalPrompt(userMessage, toolResults);
-            LlmResponse finalResp = invokeModel(finalPrompt, null, onTextDelta, onThinkingDelta);
+            LlmResponse finalResp = invokeModel(userId, finalPrompt, null, onTextDelta, onThinkingDelta);
+            recordTokenUsage(finalResp);
             traceRecorder.text("llm_reply", finalResp.content());
             memoryService.append(userId, userMessage, finalResp.content());
             persistWorkMemory(userId, userMessage, toolResults);
@@ -218,14 +221,15 @@ public class LlmService {
      * @return 模型响应
      */
     private LlmResponse invokeModel(
+            String userId,
             String prompt,
             List<Map<String, Object>> tools,
             Consumer<String> onTextDelta,
             Consumer<String> onThinkingDelta) {
         if (onTextDelta != null || onThinkingDelta != null) {
-            return llmClient.streamCall(prompt, null, tools, onTextDelta, onThinkingDelta);
+            return llmClient.streamCall(userId, prompt, null, tools, onTextDelta, onThinkingDelta);
         }
-        return llmClient.call(prompt, null, tools);
+        return llmClient.call(userId, prompt, null, tools);
     }
 
     private void persistWorkMemory(
@@ -306,6 +310,25 @@ public class LlmService {
 
     private long elapsed(long startedNanos) {
         return (System.nanoTime() - startedNanos) / 1_000_000;
+    }
+
+    private void recordTokenUsage(LlmResponse response) {
+        if (response == null) {
+            log.info("TOKEN recordTokenUsage: response=null");
+            return;
+        }
+        if (response.usage() == null) {
+            log.info("TOKEN recordTokenUsage: usage=null contentLen={}",
+                    response.content() != null ? response.content().length() : 0);
+            return;
+        }
+        log.info("TOKEN recordTokenUsage: prompt={} completion={} total={}",
+                response.usage().promptTokens(),
+                response.usage().completionTokens(),
+                response.usage().totalTokens());
+        traceRecorder.addTokenUsage(
+                response.usage().promptTokens(),
+                response.usage().completionTokens());
     }
 
     private static boolean isDuplicateToolCall(

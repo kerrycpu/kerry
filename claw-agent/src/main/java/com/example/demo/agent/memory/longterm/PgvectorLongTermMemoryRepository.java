@@ -149,6 +149,16 @@ public class PgvectorLongTermMemoryRepository implements LongTermMemoryRepositor
     }
 
     @Override
+    public boolean updateById(String userId, long id, String newFact) {
+        try {
+            return jdbc.update("UPDATE long_term_memories SET fact = ? WHERE user_id = ? AND id = ?", newFact, userId, id) > 0;
+        } catch (Exception e) {
+            log.error("长期记忆更新失败 userId={} id={}: {}", userId, id, e.getMessage());
+            return false;
+        }
+    }
+
+    @Override
     public boolean deleteById(String userId, long id) {
         try {
             return jdbc.update(

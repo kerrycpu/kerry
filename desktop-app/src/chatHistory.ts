@@ -187,6 +187,26 @@ export function setActiveSession(state: ChatHistoryState, id: string): ChatHisto
  * @param titleHint 可选，用于生成首条标题的用户文本
  * @return 更新后的状态
  */
+/**
+ * 删除指定会话。若删除的是当前活跃会话，自动切换到最近的其他会话。
+ * 若删除后无剩余会话，自动新建一个空会话。
+ *
+ * @param state 当前历史状态
+ * @param sessionId 待删除的会话 id
+ * @return 更新后的状态
+ */
+export function deleteSession(state: ChatHistoryState, sessionId: string): ChatHistoryState {
+  const remaining = state.sessions.filter((s) => s.id !== sessionId);
+  if (remaining.length === 0) {
+    return createInitialState();
+  }
+  let activeSessionId = state.activeSessionId;
+  if (activeSessionId === sessionId) {
+    activeSessionId = remaining[0].id;
+  }
+  return { sessions: remaining, activeSessionId };
+}
+
 export function upsertMessages(
   state: ChatHistoryState,
   sessionId: string,

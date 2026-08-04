@@ -105,11 +105,17 @@ public class MemoryService {
         this.longTermEnabled = true;
     }
 
+    /** 桌面端会话隔离 key：有 sessionId 时按会话分区，否则按用户分区（向后兼容）。 */
+    private String memoryKey(String userId) {
+        String sid = SessionContext.getSessionId();
+        return sid != null ? userId + ":" + sid : userId;
+    }
+
     /**
      * 追加一轮 user/assistant 对话到短期记忆。
      */
     public void append(String userId, String userMsg, String assistantMsg) {
-        conversations.append(userId, userMsg, assistantMsg);
+        conversations.append(memoryKey(userId), userMsg, assistantMsg);
     }
 
     /**
@@ -134,7 +140,7 @@ public class MemoryService {
         String taggedAssistant = skillLabel == null || skillLabel.isBlank()
                 ? assistantMsg.trim()
                 : "[" + skillLabel + "] " + assistantMsg.trim();
-        conversations.append(userId, taggedUser, taggedAssistant);
+        conversations.append(memoryKey(userId), taggedUser, taggedAssistant);
         log.debug("Skill 对话已写入短期记忆 userId={} skill={}", userId, skillLabel);
     }
 
@@ -142,14 +148,14 @@ public class MemoryService {
      * 构建格式化的短期对话历史，供 LLM prompt 使用。
      */
     public String buildHistory(String userId) {
-        return conversations.buildHistory(userId);
+        return conversations.buildHistory(memoryKey(userId));
     }
 
     /**
      * 取上一轮助手回复文字（用于 voice repeat 朗读）。
      */
     public String getLastAssistantReply(String userId) {
-        return conversations.getLastAssistantReply(userId);
+        return conversations.getLastAssistantReply(memoryKey(userId));
     }
 
     /**
@@ -191,7 +197,7 @@ public class MemoryService {
      * @return 滚动摘要文本；无摘要时返回空字符串
      */
     public String buildSummary(String userId) {
-        return conversations.buildSummary(userId);
+        return conversations.buildSummary(memoryKey(userId));
     }
 
     /**
@@ -459,7 +465,7 @@ public class MemoryService {
      * @return 各层删除数量摘要
      */
     public ClearMemoryResult clearUserMemory(String userId) {
-        conversations.clear(userId);
+        conversations.clear(memoryKey(userId));
         int workMemory = 0;
         if (workMemoryStore != null) {
             workMemoryStore.delete(userId);

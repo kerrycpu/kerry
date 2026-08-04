@@ -19,14 +19,16 @@ import {
 } from './chatHistory';
 import type { ChatMessage, MsgKind } from './chatTypes';
 import { AttachIcon, MicIcon, StopIcon } from './ComposerIcons';
+import MarkdownText from './components/MarkdownText';
 import { authHeaders, loadToken } from './desktopAuth';
 import { useDesktopProfile } from './useDesktopProfile';
+import { apiBase as resolveApiBase } from './services/api';
 
 const AUDIO_EXT = /\.(mp3|wav|m4a|aac|ogg)$/i;
 
 /** 正文打字机：每批字符数 / 间隔（越大越慢） */
-const TYPEWRITER_CHARS = 1;
-const TYPEWRITER_MS = 36;
+const TYPEWRITER_CHARS = 3;
+const TYPEWRITER_MS = 16;
 
 /** 浅层序列化比较消息列表，避免 save→sync 无意义回写。 */
 function messagesEqual(a: ChatMessage[], b: ChatMessage[]): boolean {
@@ -114,6 +116,7 @@ export default function App({
   const [dragActive, setDragActive] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const abortRef = useRef<AbortController | null>(null);
   const dragDepthRef = useRef(0);
   /** 供稳定 sync 监听器读取最新值 */
   const sessionIdRef = useRef(sessionId);
@@ -202,14 +205,7 @@ export default function App({
     }
   }
 
-  const apiBase = useMemo(
-    () =>
-      import.meta.env.VITE_API_BASE_URL ||
-      (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
-        ? 'http://127.0.0.1:8080'
-        : ''),
-    [],
-  );
+  const apiBase = useMemo(() => resolveApiBase(), []);
 
   const selfProfile = useDesktopProfile(apiBase);
   const resolvedUserAvatar =
@@ -224,13 +220,30 @@ export default function App({
     onBusyChange?.(loading || recording || transcribing);
   }, [loading, recording, transcribing, onBusyChange]);
 
+  // 自动滚底（流式时仅在用户处于底部才跟滚）
+  const scrollToBottom = (smooth: boolean) => {
+    const el = scrollRef.current;
+    if (!el) return;
+    el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
+  };
+
   useEffect(() => {
-    scrollRef.current?.scrollTo({
-      top: scrollRef.current.scrollHeight,
-      // 流式输出时用 auto，避免 smooth 动画把「逐字」拖成一坨
-      behavior: loading ? 'auto' : 'smooth',
-    });
+    const el = scrollRef.current;
+    if (!el) return;
+    const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    if (loading && !atBottom) return;
+    scrollToBottom(!loading);
   }, [messages, loading]);
+
+  // 从其他面板切回聊天时滚到底
+  useEffect(() => {
+    const onVisible = () => {
+      // 延迟等 DOM 渲染完成
+      setTimeout(() => scrollToBottom(false), 50);
+    };
+    window.addEventListener('desktop-chat-visible', onVisible);
+    return () => window.removeEventListener('desktop-chat-visible', onVisible);
+  }, []);
 
   // 持久化：流式进行中不写 localStorage（否则每 delta 卡主线程，看起来不像流式）
   useEffect(() => {
@@ -250,20 +263,24 @@ export default function App({
     window.dispatchEvent(new Event('desktop-history-changed'));
   }, [sessionId, messages, loading]);
 
-  // 多窗同步：监听器只注册一次，经 ref 读最新 session/messages/loading
+  // 多窗同步
   useEffect(() => {
     const sync = () => {
-      if (loadingRef.current) return;
       const h = loadHistory();
       const currentSessionId = sessionIdRef.current;
       if (h.activeSessionId !== currentSessionId) {
+        // 用户切换了会话 → 中断当前流式请求
+        abortRef.current?.abort();
+        stopTypewriter();
         const nextMessages =
           h.sessions.find((s) => s.id === h.activeSessionId)?.messages ?? [];
         lastAppliedRemoteJsonRef.current = JSON.stringify(nextMessages);
         setSessionId(h.activeSessionId);
         setMessages(nextMessages);
+        setLoading(false);
         return;
       }
+      if (loadingRef.current) return;
       const remote =
         h.sessions.find((s) => s.id === currentSessionId)?.messages ?? [];
       if (!messagesEqual(remote, messagesRef.current)) {
@@ -335,6 +352,11 @@ export default function App({
     stopTypewriter();
     pendingDoneContentRef.current = null;
 
+    // 中断上一次流式请求
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+
     try {
       if (!loadToken()) {
         throw new Error('尚未绑定微信，请先扫码登录');
@@ -342,6 +364,7 @@ export default function App({
       const res = await fetch(`${apiBase}/api/desktop/chat/stream`, {
         method: 'POST',
         headers: authHeaders({ 'Content-Type': 'application/json' }),
+        signal: controller.signal,
         body: JSON.stringify({
           sessionId: streamSessionId,
           message: trimmed,
@@ -388,14 +411,13 @@ export default function App({
         setMessages((prev) =>
           prev.map((m) => {
             if (m.id !== assistantId) return m;
-            const hasThinking = Boolean(m.thinking?.trim());
             return {
               ...m,
               ...(doneContent != null && m.content !== doneContent
                 ? { content: doneContent }
                 : {}),
               thinkingDone: true,
-              thinkingOpen: hasThinking,
+              thinkingOpen: false,
             };
           }),
         );
@@ -403,17 +425,23 @@ export default function App({
     } catch (err) {
       stopTypewriter();
       pendingDoneContentRef.current = null;
-      const failedFetch =
-        err instanceof TypeError && err.message === 'Failed to fetch';
-      if (failedFetch) onOfflineChange?.(true);
-      const message = failedFetch
-        ? '连不上后端。请先启动：mvn spring-boot:run'
-        : err instanceof Error
-          ? err.message
-          : '网络错误';
-      patchMessage(assistantId, { content: message, error: true }, streamSessionId);
+      // 用户切换会话导致的中断，静默处理
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        // 不显示错误，由 session 切换逻辑接管
+      } else {
+        const failedFetch =
+          err instanceof TypeError && err.message === 'Failed to fetch';
+        if (failedFetch) onOfflineChange?.(true);
+        const message = failedFetch
+          ? '连不上后端。请先启动：mvn spring-boot:run'
+          : err instanceof Error
+            ? err.message
+            : '网络错误';
+        patchMessage(assistantId, { content: message, error: true }, streamSessionId);
+      }
     } finally {
       setLoading(false);
+      abortRef.current = null;
     }
   }
 
@@ -447,13 +475,8 @@ export default function App({
           flushSync(() => {
             setMessages((prev) =>
               prev.map((m) =>
-                m.id === assistantId && !m.thinkingDone
-                  ? {
-                      ...m,
-                      thinkingDone: true,
-                      // 有思考正文则收起面板；仅占位则直接关掉
-                      thinkingOpen: false,
-                    }
+                m.id === assistantId
+                  ? { ...m, thinkingDone: true }
                   : m,
               ),
             );
@@ -462,13 +485,12 @@ export default function App({
         }
         break;
       case 'done':
-        // 打字机可能尚未刷完：先记下全文，流结束后再校正
         if (event.content) {
           pendingDoneContentRef.current = event.content;
           if (typeQueueRef.current.length === 0 && typeTimerRef.current == null) {
             patchMessage(
               assistantId,
-              { content: event.content, thinkingDone: true },
+              { content: event.content, thinkingDone: true, thinkingOpen: false },
               streamSessionId,
             );
           }
@@ -772,7 +794,7 @@ export default function App({
             {m.content ? (
               <>
                 <div className="msg-text">
-                  {m.content}
+                  <MarkdownText text={m.content} />
                   {loading
                     && typeAssistantIdRef.current === m.id
                     && typeQueueRef.current.length > 0 && (

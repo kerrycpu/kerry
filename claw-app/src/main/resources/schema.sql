@@ -7,8 +7,12 @@ CREATE TABLE IF NOT EXISTS agent_trace_sessions (
     status           VARCHAR(16)  NOT NULL DEFAULT 'success',
     final_reply      TEXT,
     total_latency_ms BIGINT,
+    token_usage_json CLOB,
     events           CLOB         NOT NULL,
     created_at       TIMESTAMP    DEFAULT CURRENT_TIMESTAMP
 );
 
 CREATE INDEX IF NOT EXISTS idx_trace_session_user_time ON agent_trace_sessions(user_id, created_at);
+
+-- 旧表升级：添加 token 用量列
+ALTER TABLE agent_trace_sessions ADD COLUMN IF NOT EXISTS token_usage_json CLOB;
