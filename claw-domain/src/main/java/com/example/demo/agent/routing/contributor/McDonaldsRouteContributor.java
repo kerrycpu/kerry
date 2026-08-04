@@ -1,5 +1,7 @@
 package com.example.demo.agent.routing.contributor;
 
+import com.example.demo.agent.routing.McDonaldsRouteIntent;
+
 import com.example.demo.service.reply.ReplySender;
 import com.example.demo.agent.memory.ContextMemory;
 import com.example.demo.agent.memory.McDonaldsUserBindingStore;
@@ -84,10 +86,10 @@ public class McDonaldsRouteContributor implements SkillRouteContributor {
                         && !ctx.hasCancellableMcdOrder()) {
                     yield Optional.empty();
                 }
-                yield Optional.of(RouteDecision.mcdonalds(intent.get()));
+                yield Optional.of(RouteDecision.mcdonalds(McDonaldsRouteIntent.valueOf(intent.get().name())));
             }
             case BIND_ACCOUNT, BIND_COUPONS, POINTS_REDEEM ->
-                    Optional.of(RouteDecision.mcdonalds(intent.get()));
+                    Optional.of(RouteDecision.mcdonalds(McDonaldsRouteIntent.valueOf(intent.get().name())));
             case ORDER -> Optional.empty();
         };
     }

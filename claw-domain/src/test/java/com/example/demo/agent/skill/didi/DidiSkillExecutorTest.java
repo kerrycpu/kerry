@@ -1,5 +1,7 @@
 package com.example.demo.agent.skill.didi;
 
+import com.example.demo.agent.routing.DidiRouteIntent;
+
 import com.example.demo.agent.routing.AgentRoute;
 import com.example.demo.agent.routing.RouteDecision;
 import com.example.demo.agent.llm.LlmClient;
@@ -56,7 +58,7 @@ class DidiSkillExecutorTest {
     void handleRouted_listOrders() throws IOException {
         RouteDecision decision = new RouteDecision(
                 AgentRoute.DIDI, false, false, false,
-                DidiIntent.Type.LIST_ORDERS, null, "", "", "", "");
+                DidiRouteIntent.LIST_ORDERS, null, "", "", "", "");
         when(toolRegistry.execute(eq("didi_ticket"), eq("u1"), contains("list_orders")))
                 .thenReturn("【本 session 滴滴订单】共 0 单");
 
@@ -69,7 +71,7 @@ class DidiSkillExecutorTest {
     void handleRouted_estimate_waitsLocationConfirm() throws IOException {
         RouteDecision decision = new RouteDecision(
                 AgentRoute.DIDI, false, false, false,
-                DidiIntent.Type.ESTIMATE, null, "南京南", "中山陵", "南京", "");
+                DidiRouteIntent.ESTIMATE, null, "南京南", "中山陵", "南京", "");
         when(toolRegistry.execute(eq("didi_ticket"), eq("u1"), contains("resolve_poi")))
                 .thenReturn("【滴滴上下车点确认】\n📍 上车：南京南");
 
@@ -313,7 +315,7 @@ class DidiSkillExecutorTest {
                 new DidiOrderRecord("sq0HXKnOp7G8RV", "南京南", "南京中山陵", "豪华车", "已下单")));
         RouteDecision cancel = new RouteDecision(
                 AgentRoute.DIDI, false, false, false,
-                DidiIntent.Type.CANCEL, null, "", "", "", "");
+                DidiRouteIntent.CANCEL, null, "", "", "", "");
         when(toolRegistry.execute(eq("didi_ticket"), eq("u1"), contains("cancel")))
                 .thenReturn("【取消订单】\n已取消");
 

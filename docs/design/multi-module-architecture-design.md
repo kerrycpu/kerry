@@ -107,22 +107,12 @@ desktop-app/   （Tauri/Vite，仓库内并列，不进 parent modules）
 
 ### Phase M4：`claw-domain`
 
-一次迁入（或按域分批，但仍进同一 module）：
-
-1. Travel / Culture Capability  
-2. DiDi / McDonalds Workflow  
-3. 域专用 Store（`PendingDidi*`、`McDonalds*Store` 等从肥 `memory` 包挪出）  
-
-包名目标（可分步 rename）：
-
-```text
-…/capability/travel
-…/capability/culture
-…/workflow/didi
-…/workflow/mcdonalds
-```
-
-过渡期允许暂留 `agent/skill/travel|culture|didi|mcdonalds`。
+- [x] SPI：`DomainSessionFacade` / `SkillInvokePort` / `DidiRouteIntent` / `McDonaldsRouteIntent`；Dispatcher/Clear 不再直依赖域实现
+- [x] Travel / Culture Capability + DiDi / McDonalds Workflow（过渡期仍用 `agent/skill/*` 包路径）迁入 `claw-domain`
+- [x] 域路由 Contributor、`SkillInvokeService`、`DidiTool`/`McDonaldsQueryTool`、麦当劳绑定 Store/Repository 迁入
+- [x] `PendingDidi*` / 订单 Store 仍经 `ContextMemory` 留在 agent（肥包后续再拆）
+- [x] `mvn -q verify` 通过
+- [ ] 包名 rename 到 `capability/*` / `workflow/*`（可后续）
 
 ### Phase M5：`claw-adapter`
 

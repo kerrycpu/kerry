@@ -1,7 +1,5 @@
 package com.example.demo.agent.routing;
 
-import com.example.demo.agent.skill.didi.DidiRideSession;
-
 /**
  * 三 Skill 统一的会话归属判定（SSO）。
  *
@@ -13,30 +11,6 @@ public final class SkillSessionOwnership {
     private SkillSessionOwnership() {
     }
 
-    /**
-     * 滴滴会话是否进行中。
-     *
-     * @param stateName 状态名；可为 null
-     * @return true 表示应走续聊/归属裁决
-     */
-    public static boolean isDidiActive(String stateName) {
-        if (stateName == null || stateName.isBlank()) {
-            return false;
-        }
-        return !"IDLE".equals(stateName) && !"DONE".equals(stateName);
-    }
-
-    /**
-     * 滴滴会话是否进行中。
-     *
-     * @param state 状态枚举；可为 null
-     * @return true 表示进行中
-     */
-    public static boolean isDidiActive(DidiRideSession.State state) {
-        return state != null
-                && state != DidiRideSession.State.IDLE
-                && state != DidiRideSession.State.DONE;
-    }
 
     /**
      * 麦当劳会话是否进行中。
@@ -49,6 +23,19 @@ public final class SkillSessionOwnership {
             return false;
         }
         return !RouteContext.MCD_IDLE.equals(stateName) && !"DONE".equals(stateName);
+    }
+
+    /**
+     * 滴滴会话是否进行中。
+     *
+     * @param stateName 状态名；可为 null
+     * @return true 表示进行中（IDLE/DONE 不算）
+     */
+    public static boolean isDidiActive(String stateName) {
+        if (stateName == null || stateName.isBlank()) {
+            return false;
+        }
+        return !"IDLE".equals(stateName) && !"DONE".equals(stateName);
     }
 
     /**

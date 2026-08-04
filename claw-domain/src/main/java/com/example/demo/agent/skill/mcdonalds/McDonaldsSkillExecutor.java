@@ -135,7 +135,7 @@ public class McDonaldsSkillExecutor {
         }
 
         McDonaldsIntent.Type intent = decision.mcdIntent() != null
-                ? decision.mcdIntent()
+                ? McDonaldsIntent.Type.valueOf(decision.mcdIntent().name())
                 : McDonaldsIntent.detectNewIntent(message).orElse(null);
         if (intent == null) {
             return false;

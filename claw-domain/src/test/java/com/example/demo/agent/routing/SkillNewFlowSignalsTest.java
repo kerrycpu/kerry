@@ -53,7 +53,7 @@ class SkillNewFlowSignalsTest {
     void routeDecision_newFactoriesClearSelf() {
         assertTrue(RouteDecision.didiNewEstimate().clearDidiSession());
         assertEquals(AgentRoute.DIDI, RouteDecision.didiNewEstimate().route());
-        assertTrue(RouteDecision.mcdonaldsNew(McDonaldsIntent.Type.ORDER).clearMcdSession());
+        assertTrue(RouteDecision.mcdonaldsNew(McDonaldsRouteIntent.ORDER).clearMcdSession());
         assertTrue(RouteDecision.travelNew().clearTravelPending());
     }
 }

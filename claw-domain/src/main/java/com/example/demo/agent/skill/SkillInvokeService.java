@@ -1,5 +1,9 @@
 package com.example.demo.agent.skill;
 
+import com.example.demo.agent.routing.McDonaldsRouteIntent;
+
+import com.example.demo.agent.routing.DidiRouteIntent;
+
 import com.example.demo.service.reply.IlinkReplySender;
 import com.example.demo.agent.RecordingReplySender;
 import com.example.demo.service.reply.ReplySender;
@@ -33,7 +37,7 @@ import java.util.Set;
  */
 @Slf4j
 @Service
-public class SkillInvokeService {
+public class SkillInvokeService implements SkillInvokePort {
 
     private final ContextMemory contextMemory;
     private final MemoryService memoryService;
@@ -143,15 +147,15 @@ public class SkillInvokeService {
         return switch (action) {
             case "continue" -> mcdSkillExecutor.handleActiveSession(userId, message, sender);
             case "bind" -> mcdSkillExecutor.handleRouted(
-                    userId, message, sender, RouteDecision.mcdonalds(McDonaldsIntent.Type.BIND_ACCOUNT));
+                    userId, message, sender, RouteDecision.mcdonalds(McDonaldsRouteIntent.BIND_ACCOUNT));
             case "order" -> mcdSkillExecutor.handleRouted(
-                    userId, message, sender, RouteDecision.mcdonalds(McDonaldsIntent.Type.ORDER));
+                    userId, message, sender, RouteDecision.mcdonalds(McDonaldsRouteIntent.ORDER));
             case "coupons" -> mcdSkillExecutor.handleRouted(
-                    userId, message, sender, RouteDecision.mcdonalds(McDonaldsIntent.Type.BIND_COUPONS));
+                    userId, message, sender, RouteDecision.mcdonalds(McDonaldsRouteIntent.BIND_COUPONS));
             case "points" -> mcdSkillExecutor.handleRouted(
-                    userId, message, sender, RouteDecision.mcdonalds(McDonaldsIntent.Type.POINTS_REDEEM));
+                    userId, message, sender, RouteDecision.mcdonalds(McDonaldsRouteIntent.POINTS_REDEEM));
             case "query_order" -> mcdSkillExecutor.handleRouted(
-                    userId, message, sender, RouteDecision.mcdonalds(McDonaldsIntent.Type.QUERY_ORDER));
+                    userId, message, sender, RouteDecision.mcdonalds(McDonaldsRouteIntent.QUERY_ORDER));
             default -> false;
         };
     }
@@ -161,11 +165,11 @@ public class SkillInvokeService {
         return switch (action) {
             case "continue" -> didiSkillExecutor.handleActiveSession(userId, message, sender);
             case "estimate" -> didiSkillExecutor.handleRouted(
-                    userId, message, sender, RouteDecision.didi(DidiIntent.Type.ESTIMATE));
+                    userId, message, sender, RouteDecision.didi(DidiRouteIntent.ESTIMATE));
             case "query_order", "list_orders" -> didiSkillExecutor.handleRouted(
-                    userId, message, sender, RouteDecision.didi(DidiIntent.Type.LIST_ORDERS));
+                    userId, message, sender, RouteDecision.didi(DidiRouteIntent.LIST_ORDERS));
             case "cancel" -> didiSkillExecutor.handleRouted(
-                    userId, message, sender, RouteDecision.didi(DidiIntent.Type.CANCEL));
+                    userId, message, sender, RouteDecision.didi(DidiRouteIntent.CANCEL));
             default -> false;
         };
     }
@@ -184,13 +188,14 @@ public class SkillInvokeService {
      *
      * @return 可读目录
      */
+    /**
+     * Skill 目录文案。
+     *
+     * @return 可执行 Skill 说明
+     * @see SkillInvokePort#catalogText()
+     */
     public static String catalogText() {
-        return """
-                可执行 Skill（多轮工作流，请用 skill_invoke 启动；只读查询仍用对应 query Tool）：
-                - mcdonalds：bind=绑定账号 | order=点餐 | coupons=领券 | points=积分兑换 | query_order=查/取消订单 | continue=继续进行中流程
-                - didi：estimate=估价叫车 | list_orders=我的订单 | cancel=取消订单 | continue=继续选车型/确认等
-                - travel：plan=出行规划 | continue=继续回答追问
-                """;
+        return SkillInvokePort.catalogText();
     }
 
     /**
@@ -204,7 +209,7 @@ public class SkillInvokeService {
                 .map(s -> SkillSessionOwnership.isMcdActive(s.state().name()))
                 .orElse(false);
         boolean didiActive = didiSessionStore.get(userId)
-                .map(s -> SkillSessionOwnership.isDidiActive(s.state()))
+                .map(s -> SkillSessionOwnership.isDidiActive(s.state().name()))
                 .orElse(false);
         boolean travelPending = travelSkillExecutor.getPendingSnapshot(userId).isPresent()
                 || travelTaskStore.hasActive(userId);
@@ -222,7 +227,7 @@ public class SkillInvokeService {
     private boolean isSameSkillActive(String userId, String skill) {
         return switch (skill) {
             case "didi" -> didiSessionStore.get(userId)
-                    .map(s -> SkillSessionOwnership.isDidiActive(s.state()))
+                    .map(s -> SkillSessionOwnership.isDidiActive(s.state().name()))
                     .orElse(false);
             case "mcdonalds" -> mcdSessionStore.get(userId)
                     .map(s -> SkillSessionOwnership.isMcdActive(s.state().name()))

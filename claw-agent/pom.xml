@@ -12,7 +12,7 @@
 
     <artifactId>claw-agent</artifactId>
     <name>claw-agent</name>
-    <description>Master agent kernel: dispatcher, routing, LLM, tools, handlers, memory (skill/* transitional until M4)</description>
+    <description>Master agent kernel: dispatcher, routing, LLM, tools, handlers, memory; domain workflows live in claw-domain</description>
 
     <dependencies>
         <dependency>

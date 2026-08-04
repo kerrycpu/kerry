@@ -2,15 +2,8 @@ package com.example.demo.agent.handler.impl;
 
 import com.example.demo.agent.AgentContext;
 import com.example.demo.agent.handler.MessageHandler;
-import com.example.demo.agent.memory.ContextMemory;
 import com.example.demo.agent.memory.MemoryService;
-import com.example.demo.agent.memory.McDonaldsBindOtpStore;
-import com.example.demo.agent.memory.McDonaldsUserBindingStore;
-import com.example.demo.agent.skill.SkillExecutor;
-import com.example.demo.agent.skill.didi.DidiRideSessionStore;
-import com.example.demo.agent.skill.mcdonalds.McDonaldsSessionStore;
-import com.example.demo.agent.skill.travel.TravelTaskStore;
-import com.example.demo.agent.skill.culture.CultureTaskStore;
+import com.example.demo.agent.skill.DomainSessionFacade;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
@@ -24,43 +17,16 @@ import org.springframework.stereotype.Component;
 public class MemoryClearHandler implements MessageHandler {
 
     private final MemoryService memoryService;
-    private final ContextMemory contextMemory;
-    private final DidiRideSessionStore didiRideSessionStore;
-    private final SkillExecutor skillExecutor;
-    private final McDonaldsSessionStore mcdSessionStore;
-    private final McDonaldsUserBindingStore mcdBindingStore;
-    private final McDonaldsBindOtpStore mcdBindOtpStore;
-    private final TravelTaskStore travelTaskStore;
-    private final CultureTaskStore cultureTaskStore;
+    private final DomainSessionFacade domainSessionFacade;
 
     /**
-     * @param memoryService         记忆门面
-     * @param contextMemory         会话暂存（滴滴估价等）
-     * @param didiRideSessionStore  滴滴 Skill 会话
-     * @param skillExecutor         旅游 Skill 执行器
-     * @param mcdSessionStore       麦当劳 Skill 会话
-     * @param mcdBindingStore       麦当劳账号绑定
-     * @param mcdBindOtpStore       麦当劳绑定 OTP
-     * @param travelTaskStore       Travel Capability 任务
-     * @param cultureTaskStore      Culture Capability 任务
+     * @param memoryService        记忆门面
+     * @param domainSessionFacade  域会话与绑定清理
      */
-    public MemoryClearHandler(MemoryService memoryService, ContextMemory contextMemory,
-                            DidiRideSessionStore didiRideSessionStore,
-                            SkillExecutor skillExecutor,
-                            McDonaldsSessionStore mcdSessionStore,
-                            McDonaldsUserBindingStore mcdBindingStore,
-                            McDonaldsBindOtpStore mcdBindOtpStore,
-                            TravelTaskStore travelTaskStore,
-                            CultureTaskStore cultureTaskStore) {
+    public MemoryClearHandler(MemoryService memoryService,
+                              DomainSessionFacade domainSessionFacade) {
         this.memoryService = memoryService;
-        this.contextMemory = contextMemory;
-        this.didiRideSessionStore = didiRideSessionStore;
-        this.skillExecutor = skillExecutor;
-        this.mcdSessionStore = mcdSessionStore;
-        this.mcdBindingStore = mcdBindingStore;
-        this.mcdBindOtpStore = mcdBindOtpStore;
-        this.travelTaskStore = travelTaskStore;
-        this.cultureTaskStore = cultureTaskStore;
+        this.domainSessionFacade = domainSessionFacade;
     }
 
     @Override
@@ -79,17 +45,7 @@ public class MemoryClearHandler implements MessageHandler {
     public void handle(AgentContext ctx) throws Exception {
         String userId = ctx.getFromUserId();
         MemoryService.ClearMemoryResult result = memoryService.clearUserMemory(userId);
-        contextMemory.clearPendingDidiRide(userId);
-        contextMemory.clearPendingDidiLocation(userId);
-        contextMemory.clearDidiOrders(userId);
-        contextMemory.clearMcDonaldsOrders(userId);
-        didiRideSessionStore.clear(userId);
-        skillExecutor.clearPending(userId);
-        travelTaskStore.clear(userId);
-        cultureTaskStore.clear(userId);
-        mcdSessionStore.clear(userId);
-        mcdBindingStore.clear(userId);
-        mcdBindOtpStore.clearByUserId(userId);
+        domainSessionFacade.clearAll(userId);
         ctx.reply(String.format("""
                 已清空你的记忆（测试重置）：
                 • 短期对话与摘要
@@ -99,13 +55,9 @@ public class MemoryClearHandler implements MessageHandler {
                 • 滴滴估价暂存
                 • 滴滴上下车点暂存
                 • 滴滴订单记录
-                • 滴滴 Skill 会话
-                • 旅游 Skill 待处理
-                • 非遗 Culture 任务
-                • 麦当劳 Skill 会话
-                • 麦当劳账号绑定（手机号 + Token）
-
-                可以重新开始测试了。""",
-                result.longTermDeleted(), result.knowledgeDeleted()));
+                • 麦当劳订单记录
+                • 滴滴 / 麦当劳 / 旅游 / 非遗 Skill 会话
+                • 麦当劳账号绑定与 OTP
+                """, result.longTermDeleted(), result.knowledgeDeleted()));
     }
 }

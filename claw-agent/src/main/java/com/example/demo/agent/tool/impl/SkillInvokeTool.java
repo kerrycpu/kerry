@@ -1,6 +1,6 @@
 package com.example.demo.agent.tool.impl;
 
-import com.example.demo.agent.skill.SkillInvokeService;
+import com.example.demo.agent.skill.SkillInvokePort;
 import com.example.demo.agent.tool.Tool;
 import com.example.demo.agent.tool.ToolJson;
 import org.springframework.context.annotation.Lazy;
@@ -25,13 +25,13 @@ public class SkillInvokeTool implements Tool {
             "estimate", "list_orders", "query_order", "cancel", "continue");
     private static final Set<String> TRAVEL_ACTIONS = Set.of("plan", "continue");
 
-    private final SkillInvokeService skillInvokeService;
+    private final SkillInvokePort skillInvokePort;
 
     /**
-     * @param skillInvokeService Skill 启动服务（延迟注入，避免与 ToolRegistry 循环依赖）
+     * @param skillInvokePort Skill 启动端口（延迟注入，避免与 ToolRegistry 循环依赖）
      */
-    public SkillInvokeTool(@Lazy SkillInvokeService skillInvokeService) {
-        this.skillInvokeService = skillInvokeService;
+    public SkillInvokeTool(@Lazy SkillInvokePort skillInvokePort) {
+        this.skillInvokePort = skillInvokePort;
     }
 
     @Override
@@ -96,7 +96,7 @@ public class SkillInvokeTool implements Tool {
         if (userText == null || userText.isBlank()) {
             userText = userMessage;
         }
-        return skillInvokeService.invoke(userId, userText == null ? "" : userText,
+        return skillInvokePort.invoke(userId, userText == null ? "" : userText,
                 normalizedSkill, normalizedAction);
     }
 
@@ -109,7 +109,7 @@ public class SkillInvokeTool implements Tool {
         if (mentionsSkillWorkflow(m)) {
             return true;
         }
-        return skillInvokeService.hasActiveSkillSession(userId);
+        return skillInvokePort.hasActiveSkillSession(userId);
     }
 
     private static boolean mentionsSkillWorkflow(String message) {

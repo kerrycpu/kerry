@@ -1,7 +1,7 @@
 package com.example.demo.agent.tool.impl;
 
 import com.example.demo.agent.memory.ContextMemory;
-import com.example.demo.agent.skill.SkillInvokeService;
+import com.example.demo.agent.skill.SkillInvokePort;
 import com.github.wechat.ilink.sdk.ILinkClient;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -12,13 +12,13 @@ import static org.mockito.Mockito.*;
 
 class SkillInvokeToolTest {
 
-    private SkillInvokeService skillInvokeService;
+    private SkillInvokePort skillInvokeService;
     private ContextMemory contextMemory;
     private SkillInvokeTool tool;
 
     @BeforeEach
     void setUp() {
-        skillInvokeService = mock(SkillInvokeService.class);
+        skillInvokeService = mock(SkillInvokePort.class);
         contextMemory = mock(ContextMemory.class);
         tool = new SkillInvokeTool(skillInvokeService);
     }

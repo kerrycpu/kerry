@@ -113,6 +113,53 @@ public class PgvectorLongTermMemoryRepository implements LongTermMemoryRepositor
         }
     }
 
+    @Override
+    public List<MemoryEntry> listByUser(String userId, int offset, int limit) {
+        try {
+            return jdbc.query("""
+                            SELECT id, fact, type, EXTRACT(EPOCH FROM created_at) * 1000 AS created_at_ms
+                            FROM long_term_memories
+                            WHERE user_id = ?
+                            ORDER BY id DESC
+                            OFFSET ? LIMIT ?
+                            """,
+                    (rs, rowNum) -> new MemoryEntry(
+                            rs.getLong("id"),
+                            rs.getString("fact"),
+                            rs.getString("type"),
+                            rs.getLong("created_at_ms")),
+                    userId, Math.max(offset, 0), Math.max(limit, 1));
+        } catch (Exception e) {
+            log.error("长期记忆列表失败 userId={}: {}", userId, e.getMessage());
+            return List.of();
+        }
+    }
+
+    @Override
+    public int countByUser(String userId) {
+        try {
+            Integer count = jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM long_term_memories WHERE user_id = ?",
+                    Integer.class, userId);
+            return count == null ? 0 : count;
+        } catch (Exception e) {
+            log.error("长期记忆计数失败 userId={}: {}", userId, e.getMessage());
+            return 0;
+        }
+    }
+
+    @Override
+    public boolean deleteById(String userId, long id) {
+        try {
+            return jdbc.update(
+                    "DELETE FROM long_term_memories WHERE user_id = ? AND id = ?",
+                    userId, id) > 0;
+        } catch (Exception e) {
+            log.error("长期记忆按 id 删除失败 userId={} id={}: {}", userId, id, e.getMessage());
+            return false;
+        }
+    }
+
     private static String toVectorLiteral(float[] embedding) {
         StringBuilder sb = new StringBuilder("[");
         for (int i = 0; i < embedding.length; i++) {

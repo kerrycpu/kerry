@@ -283,8 +283,11 @@ public class DidiSkillExecutor {
     }
 
     private static DidiIntentClassifier.Classification toClassification(RouteDecision decision) {
+        DidiIntent.Type intent = decision.didiIntent() == null
+                ? null
+                : DidiIntent.Type.valueOf(decision.didiIntent().name());
         return new DidiIntentClassifier.Classification(
-                decision.didiIntent(),
+                intent,
                 decision.origin(),
                 decision.destination(),
                 decision.city(),

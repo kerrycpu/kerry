@@ -10,6 +10,8 @@ import tools.jackson.databind.ObjectMapper;
 
 import jakarta.annotation.PostConstruct;
 import java.sql.Connection;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
 
 /**
  * Agent 执行链路追踪持久化（H2 文件库 {@code ./data/chatdb}）。
@@ -70,6 +72,63 @@ public class TraceStore {
                     eventsJson);
         } catch (Exception e) {
             log.error("H2 链路追踪写入失败 userId={}: {}", session.getUserId(), e.getMessage(), rootCause(e));
+        }
+    }
+
+    /**
+     * 按用户与日期区间聚合桌面仪表盘统计（桌面端 WIP；无 token 列时返回 0）。
+     *
+     * @param userId 用户 ID
+     * @param start  起始日（含）
+     * @param end    结束日（含）
+     * @return 聚合摘要
+     */
+    public StatsSummary statsByPeriod(String userId, LocalDate start, LocalDate end) {
+        if (userId == null || userId.isBlank() || start == null || end == null) {
+            return StatsSummary.empty();
+        }
+        try {
+            LocalDateTime from = start.atStartOfDay();
+            LocalDateTime to = end.plusDays(1).atStartOfDay();
+            Integer requestCount = db.queryForObject("""
+                    SELECT COUNT(*) FROM agent_trace_sessions
+                    WHERE user_id = ? AND created_at >= ? AND created_at < ?
+                    """, Integer.class, userId, from, to);
+            Long totalLatency = db.queryForObject("""
+                    SELECT COALESCE(SUM(total_latency_ms), 0) FROM agent_trace_sessions
+                    WHERE user_id = ? AND created_at >= ? AND created_at < ?
+                    """, Long.class, userId, from, to);
+            return new StatsSummary(
+                    requestCount == null ? 0 : requestCount,
+                    totalLatency == null ? 0L : totalLatency,
+                    0, 0, 0);
+        } catch (Exception e) {
+            log.warn("H2 统计查询失败 userId={}: {}", userId, e.getMessage());
+            return StatsSummary.empty();
+        }
+    }
+
+    /**
+     * 桌面仪表盘统计摘要。
+     *
+     * @param requestCount       请求数
+     * @param totalLatencyMs     总耗时
+     * @param promptTokens       prompt token（暂无列时为 0）
+     * @param completionTokens   completion token
+     * @param totalTokens        total token
+     */
+    public record StatsSummary(
+            int requestCount,
+            long totalLatencyMs,
+            int promptTokens,
+            int completionTokens,
+            int totalTokens) {
+
+        /**
+         * @return 全 0 摘要
+         */
+        public static StatsSummary empty() {
+            return new StatsSummary(0, 0L, 0, 0, 0);
         }
     }
 

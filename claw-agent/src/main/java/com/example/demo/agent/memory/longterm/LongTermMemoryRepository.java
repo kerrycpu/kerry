@@ -65,4 +65,48 @@ public interface LongTermMemoryRepository {
      * @return 删除条数
      */
     int deleteByUserIdAndType(String userId, String type);
+
+    /**
+     * 分页列出用户长期记忆（供桌面管理）。
+     *
+     * @param userId 用户 ID
+     * @param offset 偏移
+     * @param limit  条数上限
+     * @return 记忆条目
+     */
+    default List<MemoryEntry> listByUser(String userId, int offset, int limit) {
+        return List.of();
+    }
+
+    /**
+     * 统计用户长期记忆条数。
+     *
+     * @param userId 用户 ID
+     * @return 条数
+     */
+    default int countByUser(String userId) {
+        return 0;
+    }
+
+    /**
+     * 按主键删除一条记忆（校验归属用户）。
+     *
+     * @param userId 用户 ID
+     * @param id     记忆主键
+     * @return true 已删除
+     */
+    default boolean deleteById(String userId, long id) {
+        return false;
+    }
+
+    /**
+     * 长期记忆条目（桌面列表）。
+     *
+     * @param id        主键
+     * @param fact      事实文本
+     * @param type      类型
+     * @param createdAt 创建时间（epoch millis）；未知时为 0
+     */
+    record MemoryEntry(long id, String fact, String type, long createdAt) {
+    }
 }

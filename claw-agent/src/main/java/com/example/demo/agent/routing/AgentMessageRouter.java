@@ -3,7 +3,6 @@ package com.example.demo.agent.routing;
 import com.example.demo.agent.llm.LlmClient;
 import com.example.demo.agent.llm.LlmClient.LlmResponse;
 import com.example.demo.agent.routing.contributor.SkillRouteContributor;
-import com.example.demo.agent.skill.didi.DidiIntent;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.annotation.AnnotationAwareOrderComparator;
 import org.springframework.stereotype.Component;
@@ -233,8 +232,8 @@ public class AgentMessageRouter {
         boolean clearTravel = root.path("clear_travel_pending").asBoolean(false);
         boolean clearDidi = root.path("clear_didi_session").asBoolean(false);
         boolean clearMcd = root.path("clear_mcd_session").asBoolean(false);
-        DidiIntent.Type didiIntent = parseDidiIntent(textOrEmpty(root, "didi_intent"));
-        com.example.demo.agent.skill.mcdonalds.McDonaldsIntent.Type mcdIntent =
+        DidiRouteIntent didiIntent = parseDidiIntent(textOrEmpty(root, "didi_intent"));
+        McDonaldsRouteIntent mcdIntent =
                 parseMcdIntent(textOrEmpty(root, "mcd_intent"));
         return new RouteDecision(
                 route,
@@ -266,30 +265,30 @@ public class AgentMessageRouter {
         };
     }
 
-    private static DidiIntent.Type parseDidiIntent(String raw) {
+    private static DidiRouteIntent parseDidiIntent(String raw) {
         if (raw == null || raw.isBlank() || "none".equalsIgnoreCase(raw)) {
             return null;
         }
         return switch (raw.toLowerCase()) {
-            case "estimate" -> DidiIntent.Type.ESTIMATE;
-            case "list_orders" -> DidiIntent.Type.LIST_ORDERS;
-            case "query" -> DidiIntent.Type.QUERY;
-            case "cancel" -> DidiIntent.Type.CANCEL;
-            case "select_car" -> DidiIntent.Type.SELECT_CAR;
+            case "estimate" -> DidiRouteIntent.ESTIMATE;
+            case "list_orders" -> DidiRouteIntent.LIST_ORDERS;
+            case "query" -> DidiRouteIntent.QUERY;
+            case "cancel" -> DidiRouteIntent.CANCEL;
+            case "select_car" -> DidiRouteIntent.SELECT_CAR;
             default -> null;
         };
     }
 
-    private static com.example.demo.agent.skill.mcdonalds.McDonaldsIntent.Type parseMcdIntent(String raw) {
+    private static McDonaldsRouteIntent parseMcdIntent(String raw) {
         if (raw == null || raw.isBlank() || "none".equalsIgnoreCase(raw)) {
             return null;
         }
         return switch (raw.toLowerCase()) {
-            case "order" -> com.example.demo.agent.skill.mcdonalds.McDonaldsIntent.Type.ORDER;
-            case "bind_coupons" -> com.example.demo.agent.skill.mcdonalds.McDonaldsIntent.Type.BIND_COUPONS;
-            case "points_redeem" -> com.example.demo.agent.skill.mcdonalds.McDonaldsIntent.Type.POINTS_REDEEM;
-            case "bind_account" -> com.example.demo.agent.skill.mcdonalds.McDonaldsIntent.Type.BIND_ACCOUNT;
-            case "query_order" -> com.example.demo.agent.skill.mcdonalds.McDonaldsIntent.Type.QUERY_ORDER;
+            case "order" -> McDonaldsRouteIntent.ORDER;
+            case "bind_coupons" -> McDonaldsRouteIntent.BIND_COUPONS;
+            case "points_redeem" -> McDonaldsRouteIntent.POINTS_REDEEM;
+            case "bind_account" -> McDonaldsRouteIntent.BIND_ACCOUNT;
+            case "query_order" -> McDonaldsRouteIntent.QUERY_ORDER;
             default -> null;
         };
     }

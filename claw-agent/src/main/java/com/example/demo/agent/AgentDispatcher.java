@@ -5,24 +5,15 @@ import com.example.demo.agent.extraction.MessageExtractor.ExtractedMessage;
 import com.example.demo.agent.extraction.MessageExtractor.VoiceInfo;
 import com.example.demo.agent.handler.MessageHandler;
 import com.example.demo.agent.handler.impl.ChatHandler;
-import com.example.demo.agent.memory.ContextMemory;
-import com.example.demo.agent.memory.McDonaldsBindOtpStore;
-import com.example.demo.agent.memory.McDonaldsUserBindingStore;
 import com.example.demo.agent.routing.AgentMessageRouter;
 import com.example.demo.agent.routing.AgentRoute;
-import com.example.demo.agent.routing.AgentSuspendStack;
 import com.example.demo.agent.memory.MemoryService;
 import com.example.demo.service.reply.IlinkReplySender;
 import com.example.demo.service.reply.ReplySender;
 import com.example.demo.agent.RecordingReplySender;
 import com.example.demo.agent.routing.RouteDecision;
 import com.example.demo.agent.routing.contributor.SkillRouteContributor;
-import com.example.demo.agent.skill.SkillExecutor;
-import com.example.demo.agent.skill.didi.DidiRideSessionStore;
-import com.example.demo.agent.skill.didi.DidiSkillExecutor;
-import com.example.demo.agent.skill.mcdonalds.McDonaldsSessionStore;
-import com.example.demo.agent.skill.travel.TravelTaskStore;
-import com.example.demo.agent.skill.culture.CultureTaskStore;
+import com.example.demo.agent.skill.DomainSessionFacade;
 import com.example.demo.agent.trace.AgentTraceRecorder;
 import com.github.wechat.ilink.sdk.ILinkClient;
 import com.github.wechat.ilink.sdk.core.model.WeixinMessage;
@@ -58,50 +49,32 @@ public class AgentDispatcher {
     private final AgentTraceRecorder traceRecorder;
     private final AgentMessageRouter messageRouter;
     private final List<SkillRouteContributor> routeContributors;
-    private final DidiSkillExecutor didiSkillExecutor;
-    private final SkillExecutor skillExecutor;
-    private final DidiRideSessionStore didiRideSessionStore;
-    private final McDonaldsSessionStore mcdSessionStore;
-    private final McDonaldsUserBindingStore mcdBindingStore;
-    private final McDonaldsBindOtpStore mcdBindOtpStore;
-    private final AgentSuspendStack suspendStack;
-    private final ContextMemory contextMemory;
+    private final DomainSessionFacade domainSessionFacade;
     private final MemoryService memoryService;
-    private final TravelTaskStore travelTaskStore;
-    private final CultureTaskStore cultureTaskStore;
 
+    /**
+     * @param messageExtractor     消息提取
+     * @param handlers             Handler 责任链
+     * @param traceRecorder        链路追踪
+     * @param messageRouter        统一路由
+     * @param routeContributors    域路由贡献者（Spring 注入）
+     * @param domainSessionFacade  域会话清理与滴滴规则兜底
+     * @param memoryService        对话记忆
+     */
     public AgentDispatcher(MessageExtractor messageExtractor,
                            List<MessageHandler> handlers,
                            AgentTraceRecorder traceRecorder,
                            AgentMessageRouter messageRouter,
                            List<SkillRouteContributor> routeContributors,
-                           DidiSkillExecutor didiSkillExecutor,
-                           SkillExecutor skillExecutor,
-                           DidiRideSessionStore didiRideSessionStore,
-                           McDonaldsSessionStore mcdSessionStore,
-                           McDonaldsUserBindingStore mcdBindingStore,
-                           McDonaldsBindOtpStore mcdBindOtpStore,
-                           AgentSuspendStack suspendStack,
-                           ContextMemory contextMemory,
-                           MemoryService memoryService,
-                           TravelTaskStore travelTaskStore,
-                           CultureTaskStore cultureTaskStore) {
+                           DomainSessionFacade domainSessionFacade,
+                           MemoryService memoryService) {
         this.messageExtractor = messageExtractor;
         this.handlers = handlers;
         this.traceRecorder = traceRecorder;
         this.messageRouter = messageRouter;
         this.routeContributors = routeContributors;
-        this.didiSkillExecutor = didiSkillExecutor;
-        this.skillExecutor = skillExecutor;
-        this.didiRideSessionStore = didiRideSessionStore;
-        this.mcdSessionStore = mcdSessionStore;
-        this.mcdBindingStore = mcdBindingStore;
-        this.mcdBindOtpStore = mcdBindOtpStore;
-        this.suspendStack = suspendStack;
-        this.contextMemory = contextMemory;
+        this.domainSessionFacade = domainSessionFacade;
         this.memoryService = memoryService;
-        this.travelTaskStore = travelTaskStore;
-        this.cultureTaskStore = cultureTaskStore;
     }
 
     /**
@@ -181,7 +154,7 @@ public class AgentDispatcher {
                 } catch (Exception e) {
                     log.error("统一路由失败，尝试规则兜底: {}", e.getMessage());
                     try {
-                        if (didiSkillExecutor.tryHandleRuleBased(ctx.getFromUserId(), text,
+                        if (domainSessionFacade.tryDidiRuleFallback(ctx.getFromUserId(), text,
                                 IlinkReplySender.from(client))) {
                             log.info("DidiSkill 规则兜底已接管 userId={}", ctx.getFromUserId());
                             memoryService.appendSkillTurn(ctx.getFromUserId(), "滴滴打车", text,
@@ -297,28 +270,7 @@ public class AgentDispatcher {
      * @param decision 路由决策
      */
     private void applyClearFlags(String userId, RouteDecision decision) {
-        RouteDecision safe = AgentMessageRouter.sanitizeClearFlags(decision);
-        if (safe.clearTravelPending()) {
-            skillExecutor.clearPending(userId);
-            travelTaskStore.clear(userId);
-            log.info("已清除旅游 Skill pending userId={}", userId);
-        }
-        if (safe.clearDidiSession()) {
-            didiRideSessionStore.clear(userId);
-            contextMemory.clearPendingDidiRide(userId);
-            contextMemory.clearPendingDidiLocation(userId);
-            log.info("已清除滴滴 Skill 会话 userId={}", userId);
-        }
-        if (safe.clearMcdSession()) {
-            mcdSessionStore.clear(userId);
-            log.info("已清除麦当劳 Skill 会话 userId={}", userId);
-        }
-        // 新开出行/打车/点餐时结束非遗探索任务，避免串台
-        if (safe.route() == AgentRoute.TRAVEL
-                || safe.route() == AgentRoute.DIDI
-                || safe.route() == AgentRoute.MCDONALDS) {
-            cultureTaskStore.clear(userId);
-        }
+        domainSessionFacade.applyRouteClearFlags(userId, decision);
     }
 
     /**
@@ -347,7 +299,7 @@ public class AgentDispatcher {
             } catch (Exception e) {
                 log.error("桌面统一路由失败，尝试规则兜底: {}", e.getMessage());
                 try {
-                    if (didiSkillExecutor.tryHandleRuleBased(userId, text, sender)) {
+                    if (domainSessionFacade.tryDidiRuleFallback(userId, text, sender)) {
                         log.info("DidiSkill 规则兜底已接管 userId={}", userId);
                         memoryService.appendSkillTurn(userId, "滴滴打车", text,
                                 "(Skill 已回复，详见上条消息)");

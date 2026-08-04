@@ -1,5 +1,7 @@
 package com.example.demo.agent.routing.contributor;
 
+import com.example.demo.agent.routing.DidiRouteIntent;
+
 import com.example.demo.service.reply.ReplySender;
 import com.example.demo.agent.memory.ContextMemory;
 import com.example.demo.agent.routing.RouteContext;
@@ -68,13 +70,13 @@ public class DidiRouteContributor implements SkillRouteContributor {
                 && DidiIntent.isAmbiguousCancelOrder(userMessage)
                 && ctx.hasCancellableDidiOrder()
                 && !ctx.hasCancellableMcdOrder()) {
-            return Optional.of(RouteDecision.didi(DidiIntent.Type.CANCEL));
+            return Optional.of(RouteDecision.didi(DidiRouteIntent.CANCEL));
         }
         if (intent.isEmpty()) {
             return Optional.empty();
         }
         return switch (intent.get()) {
-            case CANCEL, LIST_ORDERS, QUERY -> Optional.of(RouteDecision.didi(intent.get()));
+            case CANCEL, LIST_ORDERS, QUERY -> Optional.of(RouteDecision.didi(DidiRouteIntent.valueOf(intent.get().name())));
             case SELECT_CAR, ESTIMATE -> Optional.empty();
         };
     }

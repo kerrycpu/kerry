@@ -12,7 +12,6 @@ import com.example.demo.agent.skill.SkillContext;
 import com.example.demo.agent.skill.SkillExecutor;
 import com.example.demo.agent.skill.didi.DidiRideSessionStore;
 import com.example.demo.agent.skill.didi.DidiSkillExecutor;
-import com.example.demo.agent.skill.mcdonalds.McDonaldsIntent;
 import com.example.demo.agent.skill.mcdonalds.McDonaldsSession;
 import com.example.demo.agent.skill.mcdonalds.McDonaldsSessionStore;
 import com.example.demo.agent.skill.mcdonalds.McDonaldsSkillExecutor;
@@ -147,7 +146,7 @@ class AgentMessageRouterTest {
         RouteDecision decision = router.route("u1", "现在滴滴有没有叫车订单");
 
         assertEquals(AgentRoute.DIDI, decision.route());
-        assertEquals(com.example.demo.agent.skill.didi.DidiIntent.Type.LIST_ORDERS, decision.didiIntent());
+        assertEquals(DidiRouteIntent.LIST_ORDERS, decision.didiIntent());
     }
 
     @Test
@@ -157,7 +156,7 @@ class AgentMessageRouterTest {
         RouteDecision decision = router.route("u1", "取消订单");
 
         assertEquals(AgentRoute.MCDONALDS, decision.route());
-        assertEquals(McDonaldsIntent.Type.QUERY_ORDER, decision.mcdIntent());
+        assertEquals(McDonaldsRouteIntent.QUERY_ORDER, decision.mcdIntent());
         verifyNoInteractions(llmClient);
     }
 
@@ -168,7 +167,7 @@ class AgentMessageRouterTest {
         RouteDecision decision = router.route("u1", "我的订单");
 
         assertEquals(AgentRoute.MCDONALDS, decision.route());
-        assertEquals(McDonaldsIntent.Type.QUERY_ORDER, decision.mcdIntent());
+        assertEquals(McDonaldsRouteIntent.QUERY_ORDER, decision.mcdIntent());
         verifyNoInteractions(llmClient);
     }
 
@@ -179,7 +178,7 @@ class AgentMessageRouterTest {
         RouteDecision decision = router.route("u1", "取消滴滴订单");
 
         assertEquals(AgentRoute.DIDI, decision.route());
-        assertEquals(com.example.demo.agent.skill.didi.DidiIntent.Type.CANCEL, decision.didiIntent());
+        assertEquals(DidiRouteIntent.CANCEL, decision.didiIntent());
         verifyNoInteractions(llmClient);
     }
 
@@ -190,7 +189,7 @@ class AgentMessageRouterTest {
         RouteDecision decision = router.route("u1", "嘀嘀打车取消订单");
 
         assertEquals(AgentRoute.DIDI, decision.route());
-        assertEquals(com.example.demo.agent.skill.didi.DidiIntent.Type.CANCEL, decision.didiIntent());
+        assertEquals(DidiRouteIntent.CANCEL, decision.didiIntent());
         verifyNoInteractions(llmClient);
     }
 
@@ -239,7 +238,7 @@ class AgentMessageRouterTest {
         RouteDecision decision = router.route("u1", "取消订单");
 
         assertEquals(AgentRoute.DIDI, decision.route());
-        assertEquals(com.example.demo.agent.skill.didi.DidiIntent.Type.CANCEL, decision.didiIntent());
+        assertEquals(DidiRouteIntent.CANCEL, decision.didiIntent());
         verifyNoInteractions(llmClient);
     }
 
@@ -274,7 +273,7 @@ class AgentMessageRouterTest {
         RouteDecision decision = router.route("u1", "点个麦辣鸡腿堡");
 
         assertEquals(AgentRoute.MCDONALDS, decision.route());
-        assertEquals(McDonaldsIntent.Type.ORDER, decision.mcdIntent());
+        assertEquals(McDonaldsRouteIntent.ORDER, decision.mcdIntent());
         assertFalse(decision.clearDidiSession());
         verify(llmClient).call(anyString());
     }
@@ -294,7 +293,7 @@ class AgentMessageRouterTest {
 
         assertEquals(AgentRoute.DIDI, decision.route());
         assertTrue(decision.clearDidiSession());
-        assertEquals(com.example.demo.agent.skill.didi.DidiIntent.Type.ESTIMATE, decision.didiIntent());
+        assertEquals(DidiRouteIntent.ESTIMATE, decision.didiIntent());
         verify(llmClient).call(anyString());
     }
 
@@ -434,7 +433,7 @@ class AgentMessageRouterTest {
 
         assertEquals(AgentRoute.MCDONALDS, decision.route());
         assertTrue(decision.clearMcdSession());
-        assertEquals(McDonaldsIntent.Type.ORDER, decision.mcdIntent());
+        assertEquals(McDonaldsRouteIntent.ORDER, decision.mcdIntent());
         verify(llmClient).call(anyString());
     }
 

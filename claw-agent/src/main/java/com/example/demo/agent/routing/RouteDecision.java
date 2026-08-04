@@ -1,8 +1,5 @@
 package com.example.demo.agent.routing;
 
-import com.example.demo.agent.skill.didi.DidiIntent;
-import com.example.demo.agent.skill.mcdonalds.McDonaldsIntent;
-
 /**
  * 统一 LLM 路由决策。
  *
@@ -22,8 +19,8 @@ public record RouteDecision(
         boolean clearTravelPending,
         boolean clearDidiSession,
         boolean clearMcdSession,
-        DidiIntent.Type didiIntent,
-        McDonaldsIntent.Type mcdIntent,
+        DidiRouteIntent didiIntent,
+        McDonaldsRouteIntent mcdIntent,
         String origin,
         String destination,
         String city,
@@ -53,7 +50,7 @@ public record RouteDecision(
      * @param intent 滴滴子意图
      * @return 路由决策
      */
-    public static RouteDecision didi(DidiIntent.Type intent) {
+    public static RouteDecision didi(DidiRouteIntent intent) {
         return new RouteDecision(AgentRoute.DIDI, false, false, false, intent, null, "", "", "", "");
     }
 
@@ -64,7 +61,7 @@ public record RouteDecision(
      */
     public static RouteDecision didiNewEstimate() {
         return new RouteDecision(AgentRoute.DIDI, false, true, false,
-                DidiIntent.Type.ESTIMATE, null, "", "", "", "");
+                DidiRouteIntent.ESTIMATE, null, "", "", "", "");
     }
 
     /**
@@ -82,7 +79,7 @@ public record RouteDecision(
      * @param intent 麦当劳子意图
      * @return 路由决策
      */
-    public static RouteDecision mcdonalds(McDonaldsIntent.Type intent) {
+    public static RouteDecision mcdonalds(McDonaldsRouteIntent intent) {
         return new RouteDecision(AgentRoute.MCDONALDS, false, false, false, null, intent, "", "", "", "");
     }
 
@@ -92,7 +89,7 @@ public record RouteDecision(
      * @param intent 麦当劳子意图
      * @return 路由决策
      */
-    public static RouteDecision mcdonaldsNew(McDonaldsIntent.Type intent) {
+    public static RouteDecision mcdonaldsNew(McDonaldsRouteIntent intent) {
         return new RouteDecision(AgentRoute.MCDONALDS, false, false, true, null, intent, "", "", "", "");
     }
 
