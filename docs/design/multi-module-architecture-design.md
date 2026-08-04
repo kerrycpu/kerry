@@ -100,7 +100,10 @@ desktop-app/   （Tauri/Vite，仓库内并列，不进 parent modules）
 
 ### Phase M3：`claw-agent`
 
-移动 Dispatcher、routing、llm、tool、通用 handler、Memory **门面**（接口 + 会话记忆核心）。
+- [x] 迁入 Dispatcher / routing / llm / tool / handler / memory / skill（过渡）/ trace / scheduler
+- [x] 桌面耦合类仍留 claw-app：DesktopStreamingReplySender、DesktopBindHandler
+- [x] IlinkClientProvider SPI 解耦 scheduler → ilink
+- [x] mvn -q verify 通过（以当次构建为准）
 
 ### Phase M4：`claw-domain`
 

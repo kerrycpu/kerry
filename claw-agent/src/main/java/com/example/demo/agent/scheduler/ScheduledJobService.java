@@ -1,7 +1,7 @@
 package com.example.demo.agent.scheduler;
 
 import com.example.demo.agent.tool.ToolRegistry;
-import com.example.demo.ilink.IlinkService;
+import com.example.demo.agent.outbound.IlinkClientProvider;
 import com.github.wechat.ilink.sdk.ILinkClient;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
@@ -46,7 +46,7 @@ public class ScheduledJobService {
     private final TaskScheduler scheduler;
     private final Executor messageExecutor;
     private final ObjectProvider<ToolRegistry> toolRegistryProvider;
-    private final IlinkService ilinkService;
+    private final IlinkClientProvider ilinkClientProvider;
     private final int maxJobsPerUser;
 
     /** jobId → ScheduledFuture，用于取消和防泄漏 */
@@ -61,7 +61,7 @@ public class ScheduledJobService {
      * @param scheduler            Spring 任务调度器
      * @param messageExecutor      消息执行线程池
      * @param toolRegistryProvider 工具注册表（延迟获取，打破与 ScheduleTaskTool 的构造环）
-     * @param ilinkService         iLink 客户端
+     * @param ilinkClientProvider iLink 客户端提供者
      * @param maxJobsPerUser       每用户任务上限
      */
     public ScheduledJobService(
@@ -69,13 +69,13 @@ public class ScheduledJobService {
             @Qualifier("agentTaskScheduler") TaskScheduler scheduler,
             @Qualifier("messageTaskExecutor") Executor messageExecutor,
             ObjectProvider<ToolRegistry> toolRegistryProvider,
-            IlinkService ilinkService,
+            IlinkClientProvider ilinkClientProvider,
             @Value("${agent.scheduler.jobs.max-per-user:10}") int maxJobsPerUser) {
         this.store = store;
         this.scheduler = scheduler;
         this.messageExecutor = messageExecutor;
         this.toolRegistryProvider = toolRegistryProvider;
-        this.ilinkService = ilinkService;
+        this.ilinkClientProvider = ilinkClientProvider;
         this.maxJobsPerUser = maxJobsPerUser;
     }
 
@@ -254,7 +254,7 @@ public class ScheduledJobService {
         job = job.withFired(new Timestamp(System.currentTimeMillis()), false);
         store.update(job);
 
-        ILinkClient client = ilinkService.getClient();
+        ILinkClient client = ilinkClientProvider.getClient();
         if (client == null) {
             log.warn("ILinkClient 未就绪，跳过任务 {}", job.id());
             return;

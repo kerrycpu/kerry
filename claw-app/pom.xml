@@ -12,7 +12,7 @@
 
     <artifactId>claw-app</artifactId>
     <name>claw-app</name>
-    <description>Spring Boot executable; hosts agent/domain/adapter sources until later phases</description>
+    <description>Spring Boot executable; hosts domain/adapter/ilink/desktop until later phases</description>
 
     <dependencies>
         <!-- M1: empty siblings on classpath to prove 5-module reactor -->
