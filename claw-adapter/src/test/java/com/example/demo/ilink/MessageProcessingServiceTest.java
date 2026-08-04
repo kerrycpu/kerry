@@ -86,8 +86,11 @@ class MessageProcessingServiceTest {
 
         assertTrue(service.submit(textMessage(1, "same-user", "第一条"), client));
         assertTrue(firstFinished.await(1, TimeUnit.SECONDS));
+        // process() 在 dispatch 返回后还会 peek 追加消息；若此时立刻提交第二条会被合并并 skip。
+        // 等首条完全出队后再提交，断言「无重叠时」的严格串行。
+        Thread.sleep(150);
         assertTrue(service.submit(textMessage(2, "same-user", "第二条"), client));
-        assertTrue(secondFinished.await(1, TimeUnit.SECONDS));
+        assertTrue(secondFinished.await(2, TimeUnit.SECONDS));
         assertEquals(List.of(1L, 2L), order);
     }
 

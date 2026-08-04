@@ -40,15 +40,22 @@ seniverse.weather.api.key=xxx
 # EMBEDDING_API_KEY=sk-xxx
 ```
 
-也可以在 `src/main/resources/application-local.properties` 中直接配置（该文件已 gitignore）。
+也可以在 `claw-app/src/main/resources/application-local.properties` 中直接配置（该文件已 gitignore）。
 
 ### 2. 启动
 
+本仓库为 **Maven 5 模块**（`claw-infra` / `claw-agent` / `claw-domain` / `claw-adapter` / `claw-app`），在**仓库根**执行：
+
 ```bash
-mvn clean package -DskipTests
-java -jar target/demo-0.0.1-SNAPSHOT.jar --spring.profiles.active=local
-# 或直接 run.bat
+# 推荐：开发运行（工作目录=仓库根，保证 ./data 路径正确）
+mvn -pl claw-app -am spring-boot:run
+
+# 或打包后运行
+mvn -pl claw-app -am package -DskipTests
+java -jar claw-app/target/claw-app-0.0.1-SNAPSHOT.jar --spring.profiles.active=local
 ```
+
+详设见 [docs/架构规范.md](docs/架构规范.md)「一点五、Maven 模块」与 [docs/design/multi-module-architecture-design.md](docs/design/multi-module-architecture-design.md)。
 
 ### 3. 扫码登录
 
@@ -82,15 +89,17 @@ java -jar target/demo-0.0.1-SNAPSHOT.jar --spring.profiles.active=local
 
 ### 核心分层
 
-| 层 | 包 | 职责 |
+| 层 | Maven / 包 | 职责 |
 |------|------|------|
-| 接入 | `ilink/` | SDK 通信、消息缓冲、CLI 交互 |
-| 调度 | `agent/` | 消息提取、责任链分发 |
-| 处理 | `agent/handler/impl/` | 各类型消息 Handler |
-| LLM | `agent/llm/` | HTTP 通信、Function Calling、提示词 |
-| 工具 | `agent/tool/impl/` | LLM 可调用的工具（天气、识图、ASR、音色） |
-| 记忆 | `agent/memory/` | MemoryService（短期 Redis + 长期 PG）、ContextMemory（媒体暂存）、TraceStore（H2） |
-| 基础设施 | `service/` | 天气、ASR、TTS、回复 |
+| 接入 | `claw-adapter`：`ilink/`、`desktop/` | SDK / 桌面 HTTP、消息缓冲 |
+| 调度 | `claw-agent`：`agent/` | 消息提取、责任链分发 |
+| 业务域 | `claw-domain`：`agent/skill/*`（过渡） | Travel/Culture Capability；滴滴/麦当劳 Workflow |
+| 处理 | `claw-agent`：`agent/handler/impl/` | 各类型消息 Handler |
+| LLM | `claw-agent`：`agent/llm/` | HTTP 通信、Function Calling、提示词 |
+| 工具 | `claw-agent` + 域 Tool | LLM 可调用的工具 |
+| 记忆 | `claw-agent`：`agent/memory/` | MemoryService、ContextMemory、TraceStore |
+| 基础设施 | `claw-infra`：`service/` | 天气、ASR、TTS、回复、MCP |
+| 组装 | `claw-app` | 启动类、配置、CLI |
 
 ### Handler 顺序
 

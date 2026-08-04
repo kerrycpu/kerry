@@ -38,7 +38,8 @@ desktop-app/
 
 ## 4. 运行方式
 
-1. 终端 A：`mvn spring-boot:run`（8080）
+1. 终端 A：`mvn -pl claw-app -am spring-boot:run`（8080）
+
 2. 终端 B：`cd desktop-app && npm run tauri:dev`
 3. 弹出窗口，输入消息验证流式回复
 

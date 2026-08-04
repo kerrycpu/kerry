@@ -1,6 +1,6 @@
 # Maven 多模块架构设计（5 模块）
 
-> 状态：**M1 骨架收束为 5 模块**（2026-08-04）  
+> 状态：**M6 收尾完成**（2026-08-04）  
 > 分支：`feature/multi-module`  
 > 前置：`docs/架构规范.md`、`docs/design/agent-capability-workflow-design.md`、`docs/design/culture-agent-design.md`  
 > 决策：物理拆分为 **Maven 多模块、仍单进程启动**（非微服务）。  
@@ -124,7 +124,10 @@ desktop-app/   （Tauri/Vite，仓库内并列，不进 parent modules）
 
 ### Phase M6：收尾
 
-更新 `架构规范.md`「Maven 模块」章节；启动：`mvn -pl claw-app -am spring-boot:run`。
+- [x] 更新 `架构规范.md`「一点五、Maven 模块」（模块×包对照、依赖禁令、启动命令）
+- [x] 同步 README / 相关设计文档中的启动命令为 `mvn -pl claw-app -am spring-boot:run`
+- [x] 确认 `workingDirectory` = 仓库根（`claw-app` / surefire / spring-boot 插件）
+- [x] `mvn -q verify` 绿；标签 `checkpoint/m6-done`
 
 ---
 
@@ -177,3 +180,4 @@ desktop-app/   （Tauri/Vite，仓库内并列，不进 parent modules）
 |------|------|
 | 2026-08-03 | 方案 A；M1 曾按 9 空模块落地 |
 | 2026-08-04 | 用户认为 9 模块过多；确认 **5 模块**：抽出统一 `claw-domain`，不按域拆多个 jar |
+| 2026-08-04 | M2–M5 落地；M6 文档与启动约定收尾完成 |

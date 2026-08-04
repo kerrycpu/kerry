@@ -1,5 +1,8 @@
 # 架构技术文档
 
+> Maven 物理模块见 [架构规范.md](架构规范.md)「一点五」与 [design/multi-module-architecture-design.md](design/multi-module-architecture-design.md)。  
+> 启动：`mvn -pl claw-app -am spring-boot:run`（仓库根）。下列分层仍按**逻辑包**描述。
+
 ## 一、分层架构
 
 ```

@@ -136,8 +136,7 @@ Windows 下建议按这个顺序装：
 
 ```powershell
 cd D:\xly\306-token
-# 或使用项目惯用启动方式，例如：
-mvn spring-boot:run
+mvn -pl claw-app -am spring-boot:run
 ```
 
 默认端口是 `8080`（以 `application.properties` 为准）。
