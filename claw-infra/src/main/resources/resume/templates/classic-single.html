@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8"/>
+  <title>简历</title>
+  <style>
+    @page {
+      size: A4;
+      margin: 10mm 12mm 10mm 12mm;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      font-family: "ResumeLatin", "ResumeCJK", sans-serif;
+      font-size: {{BASE_FONT}};
+      line-height: 1.32;
+      color: #222222;
+      background: #ffffff;
+    }
+    p { margin: 0; }
+    .name {
+      margin: 0 0 4pt 0;
+      font-size: 1.85em;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      color: #111111;
+    }
+    .name strong {
+      font-weight: 700;
+    }
+    .contact {
+      margin: 0 0 2pt 0;
+      font-size: 0.95em;
+      color: #333333;
+    }
+    .contact .sep {
+      color: #c0c0c0;
+      padding: 0 4pt;
+    }
+    .tagline {
+      margin: 0 0 8pt 0;
+      font-size: 0.95em;
+      color: #8a8a8a;
+    }
+    .section {
+      margin: 0 0 7pt 0;
+    }
+    .section-head {
+      margin: 0 0 3pt 0;
+      padding: 0 0 2pt 0;
+      border-bottom: 0.7pt solid #d9d9d9;
+    }
+    .icon {
+      display: inline-block;
+      width: 1.2em;
+      height: 1.2em;
+      margin-right: 4pt;
+      background: #2d6dbe;
+      color: #ffffff;
+      font-size: 0.72em;
+      font-weight: 700;
+      line-height: 1.2em;
+      text-align: center;
+      border-radius: 0.55em;
+      vertical-align: middle;
+    }
+    .section-title {
+      display: inline;
+      color: #2d6dbe;
+      font-size: 1.12em;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      vertical-align: middle;
+    }
+    strong {
+      font-weight: 700;
+    }
+    .item { margin: 0 0 5pt 0; }
+    .item-head {
+      overflow: hidden;
+      margin: 0;
+    }
+    .item-main {
+      font-weight: 700;
+      font-size: 1.02em;
+      color: #1a1a1a;
+    }
+    .item-meta {
+      float: right;
+      white-space: nowrap;
+      padding-left: 8pt;
+      font-size: 0.9em;
+      color: #5b7c9d;
+      font-weight: 400;
+    }
+    .item-sub {
+      margin: 0;
+      font-size: 0.9em;
+      color: #666666;
+    }
+    .summary-text {
+      margin: 0;
+      font-size: 0.94em;
+      color: #333333;
+      text-align: justify;
+    }
+    ul.bullets {
+      margin: 0;
+      padding-left: 1.15em;
+      list-style: square;
+    }
+    ul.bullets li {
+      margin: 0 0 1.5pt 0;
+      padding: 0;
+      font-size: 0.96em;
+      color: #333333;
+    }
+    .kv {
+      margin: 0 0 1.5pt 0;
+      font-size: 0.96em;
+      color: #333333;
+    }
+    .kv-label {
+      font-weight: 700;
+      color: #222222;
+    }
+  </style>
+</head>
+<body class="{{COMPACT_CLASS}}">
+  <div class="name">{{NAME}}</div>
+  <p class="contact">{{CONTACT}}</p>
+  {{TAGLINE_BLOCK}}
+  {{PROFILE_BLOCK}}
+
+  {{EDUCATION_SECTION}}
+  {{SKILLS_SECTION}}
+  {{INTERNSHIP_SECTION}}
+  {{EXPERIENCE_SECTION}}
+  {{PROJECTS_SECTION}}
+  {{SUMMARY_SECTION}}
+  {{OTHER_SECTION}}
+</body>
+</html>
