@@ -16,8 +16,8 @@ import static com.example.demo.service.culture.CultureGraphView.ViewNode;
 /**
  * 文化关系图领域服务：出处校验、父链环检测、层级提升汇总、按文本找边。
  *
- * <p>Task 1 使用内存仓储；{@code new CultureGraphService(store)} 视为可用。
- * 生产环境是否真正可用由后续 PostgreSQL 装配的 {@code available} 标志决定。</p>
+ * <p>{@code new CultureGraphService(store)} 视为可用，供单测使用。
+ * 生产装配传入 {@code available=false} 时，读写作图接口抛 {@link CultureGraphUnavailableException}。</p>
  */
 public class CultureGraphService {
 
@@ -47,7 +47,7 @@ public class CultureGraphService {
     }
 
     /**
-     * 图谱当前是否可用。内存 Task 1 默认返回 {@code true}。
+     * 图谱当前是否可用。{@code new CultureGraphService(store)} 默认为 {@code true}。
      *
      * @return 可用则为 {@code true}
      */
@@ -60,8 +60,10 @@ public class CultureGraphService {
      *
      * @param node 待写入节点
      * @throws IllegalArgumentException 父节点指向自身或形成环
+     * @throws CultureGraphUnavailableException 图谱当前不可用
      */
     public void upsertNode(CultureNode node) {
+        requireAvailable();
         validateNode(node);
         store.upsertNode(node);
     }
@@ -72,8 +74,10 @@ public class CultureGraphService {
      * @param edge 待插入边
      * @return 仓储分配的边 id
      * @throws IllegalArgumentException 缺出处、自环或非法置信度
+     * @throws CultureGraphUnavailableException 图谱当前不可用
      */
     public long insertEdge(CultureEdge edge) {
+        requireAvailable();
         validateEdge(edge);
         return store.insertEdge(edge);
     }
@@ -86,8 +90,10 @@ public class CultureGraphService {
      * @param timeTo   时间窗结束年；两端都空则不过滤
      * @return 该层视野
      * @throws CultureGraphNotFoundException {@code parentId} 非空但节点不存在
+     * @throws CultureGraphUnavailableException 图谱当前不可用
      */
     public CultureGraphView view(String parentId, Integer timeFrom, Integer timeTo) {
+        requireAvailable();
         CultureNode parent = null;
         if (parentId != null) {
             parent = store.findNode(parentId)
@@ -164,8 +170,10 @@ public class CultureGraphService {
      *
      * @param message 用户原话
      * @return 命中的原始边，保持入库顺序
+     * @throws CultureGraphUnavailableException 图谱当前不可用
      */
     public List<CultureEdge> findEdgesMentionedIn(String message) {
+        requireAvailable();
         if (message == null || message.isBlank()) {
             return List.of();
         }
@@ -189,6 +197,12 @@ public class CultureGraphService {
             }
         }
         return matched;
+    }
+
+    private void requireAvailable() {
+        if (!available) {
+            throw new CultureGraphUnavailableException("图谱暂不可用");
+        }
     }
 
     private void validateNode(CultureNode node) {

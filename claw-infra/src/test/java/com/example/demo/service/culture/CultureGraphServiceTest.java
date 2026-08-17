@@ -93,6 +93,18 @@ class CultureGraphServiceTest {
         assertEquals("佛教", edges.get(0).medium());
     }
 
+    @Test
+    void unavailableGraphThrowsOnReadAndWrite() {
+        CultureGraphService down = new CultureGraphService(new InMemoryCultureGraphStore(), false);
+        assertThrows(CultureGraphUnavailableException.class, () -> down.view(null, null, null));
+        assertThrows(CultureGraphUnavailableException.class, () -> down.findEdgesMentionedIn("中国怎么影响日本"));
+        assertThrows(CultureGraphUnavailableException.class, () ->
+                down.upsertNode(sphere("korea", "朝鲜半岛文化", "朝鲜半岛", 127, 37)));
+        assertThrows(CultureGraphUnavailableException.class, () ->
+                down.insertEdge(edge(99, "huaxia", "japan", "茶", 800, 1200, "约 9 世纪",
+                        "certain", "中国大百科全书·茶", "https://www.zgbk.com/", null, null)));
+    }
+
     private static CultureNode sphere(String id, String name, String display, double lng, double lat) {
         return new CultureNode(id, null, "sphere", name, display, null, null, null, lng, lat);
     }
