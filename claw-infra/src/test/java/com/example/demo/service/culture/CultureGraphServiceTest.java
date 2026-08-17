@@ -85,6 +85,14 @@ class CultureGraphServiceTest {
         assertEquals("汉字", edges.get(0).medium());
     }
 
+    @Test
+    void findEdgesMentionedInSingleNodeIncludesIncomingEdges() {
+        List<CultureEdge> edges = graph.findEdgesMentionedIn("佛教怎么传到藏区");
+        assertEquals(1, edges.size());
+        assertEquals("tibet", edges.get(0).toId());
+        assertEquals("佛教", edges.get(0).medium());
+    }
+
     private static CultureNode sphere(String id, String name, String display, double lng, double lat) {
         return new CultureNode(id, null, "sphere", name, display, null, null, null, lng, lat);
     }

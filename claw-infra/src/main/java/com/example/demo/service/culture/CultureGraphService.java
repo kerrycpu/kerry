@@ -157,9 +157,10 @@ public class CultureGraphService {
     /**
      * 按用户文本命中节点，返回相关原始边。
      *
-     * <p>消息包含某点 {@code name} 或 {@code displayName} 则命中该点；
-     * 命中点及其后代构成森林。只返回两端都落在该森林内的原始边，
-     * 这样「中国怎么影响日本」不会把仅与中国内部有关的邻邦边一并带出。</p>
+     * <p>消息包含某点 {@code name} 或 {@code displayName} 则命中该点，
+     * 并扩展其后代。提到两个及以上点时，只返回两端都在森林内的边
+     * （「中国怎么影响日本」不会带上印度→藏）。只提到一个点时，
+     * 返回至少一端在森林内的边（「佛教怎么传到藏区」能命中印度→藏）。</p>
      *
      * @param message 用户原话
      * @return 命中的原始边，保持入库顺序
@@ -178,9 +179,12 @@ public class CultureGraphService {
             return List.of();
         }
         Set<String> forest = expandWithDescendants(hits);
+        boolean requireBothEnds = hits.size() >= 2;
         List<CultureEdge> matched = new ArrayList<>();
         for (CultureEdge edge : store.listEdges()) {
-            if (forest.contains(edge.fromId()) && forest.contains(edge.toId())) {
+            boolean fromHit = forest.contains(edge.fromId());
+            boolean toHit = forest.contains(edge.toId());
+            if (requireBothEnds ? (fromHit && toHit) : (fromHit || toHit)) {
                 matched.add(edge);
             }
         }
