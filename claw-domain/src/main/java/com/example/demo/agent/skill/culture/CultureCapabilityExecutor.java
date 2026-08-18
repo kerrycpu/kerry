@@ -1,19 +1,24 @@
 package com.example.demo.agent.skill.culture;
 
+import com.example.demo.service.culture.CultureEdge;
+import com.example.demo.service.culture.CultureGraphService;
 import com.example.demo.service.culture.HeritageEntry;
 
 import com.example.demo.service.reply.ReplySender;
 import com.example.demo.agent.llm.LlmClient;
 import com.example.demo.agent.llm.LlmClient.LlmResponse;
+import com.example.demo.agent.memory.MemoryService;
 import com.example.demo.agent.tool.ToolRegistry;
 import com.example.demo.service.culture.HeritageCatalogService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
+import org.springframework.beans.factory.annotation.Autowired;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 import java.io.IOException;
 import java.time.Clock;
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -26,6 +31,9 @@ public class CultureCapabilityExecutor {
     private final CultureTaskStore taskStore;
     private final CultureCapabilityPlanner planner;
     private final HeritageCatalogService catalog;
+    private final SourceVerificationSkill sourceVerificationSkill;
+    private final MemoryService memoryService;
+    private final CultureGraphService graph;
     private final ToolRegistry toolRegistry;
     private final LlmClient llmClient;
     private final ObjectMapper objectMapper;
@@ -44,13 +52,44 @@ public class CultureCapabilityExecutor {
             CultureTaskStore taskStore,
             CultureCapabilityPlanner planner,
             HeritageCatalogService catalog,
+            SourceVerificationSkill sourceVerificationSkill,
             ToolRegistry toolRegistry,
             LlmClient llmClient,
             ObjectMapper objectMapper,
             Clock clock) {
+        this(taskStore, planner, catalog, sourceVerificationSkill, toolRegistry, llmClient, objectMapper, clock, null, null);
+    }
+
+    /**
+     * @param taskStore     任务存储
+     * @param planner       规划器
+     * @param catalog       种子目录
+     * @param sourceVerificationSkill 来源核验
+     * @param toolRegistry  工具（web_search 降级）
+     * @param llmClient     LLM
+     * @param objectMapper  JSON
+     * @param clock         时钟
+     * @param memoryService 长期/知识库记忆，可空
+     * @param graph         文化关系图，可空
+     */
+    @Autowired
+    public CultureCapabilityExecutor(
+            CultureTaskStore taskStore,
+            CultureCapabilityPlanner planner,
+            HeritageCatalogService catalog,
+            SourceVerificationSkill sourceVerificationSkill,
+            ToolRegistry toolRegistry,
+            LlmClient llmClient,
+            ObjectMapper objectMapper,
+            Clock clock,
+            MemoryService memoryService,
+            CultureGraphService graph) {
         this.taskStore = taskStore;
         this.planner = planner;
         this.catalog = catalog;
+        this.sourceVerificationSkill = sourceVerificationSkill;
+        this.memoryService = memoryService;
+        this.graph = graph;
         this.toolRegistry = toolRegistry;
         this.llmClient = llmClient;
         this.objectMapper = objectMapper;
@@ -90,6 +129,10 @@ public class CultureCapabilityExecutor {
             return true;
         }
 
+        if (plan.capabilities().contains(CultureCapability.GRAPH_LOOKUP)) {
+            return handleGraphLookup(userId, message, plan, ctx, now, sender);
+        }
+
         String topic = plan.topic();
         String vision = plan.visualDesc();
         String identifyNote = "";
@@ -111,12 +154,10 @@ public class CultureCapabilityExecutor {
                     Optional<HeritageEntry> entry = catalog.findByNameOrAlias(topic);
                     if (entry.isPresent()) {
                         knowledge = formatEntry(entry.get());
-                    } else if (!topic.isBlank()) {
-                        knowledge = searchFallback(topic);
                     }
                 }
-                case EXPLAIN -> {
-                    // 在循环外统一讲解
+                case GRAPH_LOOKUP, EXPLAIN -> {
+                    // GRAPH_LOOKUP 在上方提前返回；EXPLAIN 在循环外统一讲解
                 }
             }
         }
@@ -130,19 +171,59 @@ public class CultureCapabilityExecutor {
         if (knowledge.isBlank() && !topic.isBlank()
                 && plan.capabilities().contains(CultureCapability.LOOKUP)) {
             String lookupTopic = topic;
-            knowledge = catalog.findByNameOrAlias(lookupTopic).map(this::formatEntry)
-                    .orElseGet(() -> searchFallback(lookupTopic));
+            knowledge = catalog.findByNameOrAlias(lookupTopic).map(this::formatEntry).orElse("");
         } else if (knowledge.isBlank() && !topic.isBlank()) {
             knowledge = catalog.findByNameOrAlias(topic).map(this::formatEntry).orElse("");
-            if (knowledge.isBlank()) {
-                knowledge = searchFallback(topic);
-            }
         }
 
-        String reply = explain(topic, identifyNote, knowledge, vision, message);
+        if (knowledge.isBlank() && !topic.isBlank() && memoryService != null) {
+            knowledge = memoryService.buildKnowledgeContext(null, topic);
+        }
+
+        SourceVerificationResult verification = sourceVerificationSkill.verify(userId, topic, knowledge);
+        String reply = explain(topic, identifyNote, knowledge, verification, vision, message);
         CultureTaskContext saved = ctx
                 .withSlot("topic", topic, now)
                 .withSlot("lastVisualDesc", vision, now)
+                .withSlot("pendingAsk", "", now);
+        taskStore.save(userId, saved);
+        sender.sendText(userId, reply);
+        return true;
+    }
+
+    /**
+     * 按图中已入库边回答影响/传播问句；图不可用或没有边时直接回复，不走搜索或名录冒充。
+     *
+     * @param userId  用户 ID
+     * @param message 用户原话
+     * @param plan    本轮规划
+     * @param ctx     会话上下文
+     * @param now     当前时间
+     * @param sender  回复出口
+     * @return 始终 true
+     * @throws IOException 发送失败
+     */
+    private boolean handleGraphLookup(
+            String userId,
+            String message,
+            CulturePlan plan,
+            CultureTaskContext ctx,
+            long now,
+            ReplySender sender) throws IOException {
+        if (graph == null || !graph.isAvailable()) {
+            sender.sendText(userId, "图谱暂不可用。");
+            return true;
+        }
+        List<CultureEdge> edges = graph.findEdgesMentionedIn(message);
+        if (edges.isEmpty()) {
+            sender.sendText(userId, "图里还没有这条关系。");
+            return true;
+        }
+        String knowledge = formatEdges(edges);
+        String topic = plan.topic();
+        String reply = explainGraph(topic, knowledge, message);
+        CultureTaskContext saved = ctx
+                .withSlot("topic", topic, now)
                 .withSlot("pendingAsk", "", now);
         taskStore.save(userId, saved);
         sender.sendText(userId, reply);
@@ -195,7 +276,12 @@ public class CultureCapabilityExecutor {
     }
 
     private String explain(
-            String topic, String identifyNote, String knowledge, String vision, String userMessage) {
+            String topic,
+            String identifyNote,
+            String knowledge,
+            SourceVerificationResult verification,
+            String vision,
+            String userMessage) {
         try {
             String prompt = """
                     你是 AI 非遗文化讲解员。用中文回复用户，语气亲切有故事感，不要像词条堆砌。
@@ -204,10 +290,12 @@ public class CultureCapabilityExecutor {
                     主题：%s
                     识图说明：%s
                     知识上下文：%s
+                    来源核验结果：%s
                     视觉描述：%s
                     用户原话：%s
                     """.formatted(
-                    blank(topic), blank(identifyNote), blank(knowledge), blank(vision), blank(userMessage));
+                    blank(topic), blank(identifyNote), blank(knowledge), formatVerification(verification),
+                    blank(vision), blank(userMessage));
             LlmResponse resp = llmClient.call(prompt);
             String content = resp == null ? null : resp.content();
             if (content != null && !content.isBlank()) {
@@ -216,10 +304,69 @@ public class CultureCapabilityExecutor {
         } catch (Exception e) {
             log.warn("Culture EXPLAIN 失败: {}", e.getMessage());
         }
-        return fallbackExplain(topic, identifyNote, knowledge);
+        return fallbackExplain(topic, identifyNote, knowledge, verification);
     }
 
-    private static String fallbackExplain(String topic, String identifyNote, String knowledge) {
+    /**
+     * 仅根据已入库传播边生成讲解；失败时退回边的原文列表。
+     *
+     * @param topic       规划主题
+     * @param knowledge   格式化后的边
+     * @param userMessage 用户原话
+     * @return 讲解文本
+     */
+    private String explainGraph(String topic, String knowledge, String userMessage) {
+        try {
+            String prompt = """
+                    你是文化关系讲解员。只用下列已入库传播边回答。
+                    不得添加图中没有的传播关系，不得把推断写成已记录事实。
+                    confidence 为 likely 或 disputed 时必须说出「可能」或「有争议」并带出处。
+                    主题：%s
+                    传播边：%s
+                    用户原话：%s
+                    """.formatted(blank(topic), blank(knowledge), blank(userMessage));
+            LlmResponse resp = llmClient.call(prompt);
+            String content = resp == null ? null : resp.content();
+            if (content != null && !content.isBlank()) {
+                return content.trim();
+            }
+        } catch (Exception e) {
+            log.warn("Culture GRAPH EXPLAIN 失败: {}", e.getMessage());
+        }
+        return knowledge.isBlank() ? "图里还没有这条关系。" : knowledge;
+    }
+
+    /**
+     * 把原始边格式化为注入 prompt 的条目列表。
+     *
+     * @param edges 已入库边
+     * @return 多行文本
+     */
+    private static String formatEdges(List<CultureEdge> edges) {
+        StringBuilder sb = new StringBuilder();
+        for (CultureEdge edge : edges) {
+            sb.append("- 从 ").append(edge.fromId())
+                    .append(" 到 ").append(edge.toId())
+                    .append("，传播：").append(edge.medium())
+                    .append("，时间：").append(edge.timeLabel())
+                    .append("，置信度：").append(edge.confidence())
+                    .append("，出处：").append(edge.sourceTitle());
+            if (edge.sourceUrl() != null && !edge.sourceUrl().isBlank()) {
+                sb.append(" ").append(edge.sourceUrl());
+            }
+            if (edge.sourceCite() != null && !edge.sourceCite().isBlank()) {
+                sb.append(" ").append(edge.sourceCite());
+            }
+            if (edge.note() != null && !edge.note().isBlank()) {
+                sb.append("（").append(edge.note()).append("）");
+            }
+            sb.append('\n');
+        }
+        return sb.toString();
+    }
+
+    private static String fallbackExplain(
+            String topic, String identifyNote, String knowledge, SourceVerificationResult verification) {
         StringBuilder sb = new StringBuilder();
         if (!identifyNote.isBlank()) {
             sb.append(identifyNote).append("\n\n");
@@ -232,6 +379,31 @@ public class CultureCapabilityExecutor {
         } else {
             sb.append("我这边暂时没有足够资料，你可以换个具体非遗名称再问我。");
         }
+        if (verification != null) {
+            sb.append("\n\n").append(formatVerification(verification));
+        }
+        return sb.toString();
+    }
+
+    private static String formatVerification(SourceVerificationResult verification) {
+        if (verification == null) {
+            return "### 可信度\n未核实。";
+        }
+        StringBuilder sb = new StringBuilder("### 相关依据\n");
+        if (!verification.sources().isEmpty()) {
+            verification.sources().forEach(source -> sb.append("- ")
+                    .append(source.name())
+                    .append(source.url().isBlank() ? "" : "：" + source.url())
+                    .append("\n"));
+        } else {
+            sb.append("- 暂未找到可靠来源\n");
+        }
+        sb.append("\n### 可信度\n").append(switch (verification.status()) {
+            case "LOCAL" -> "已使用本地非遗目录，未进行联网核验。";
+            case "VERIFIED" -> "已通过公开来源核验。";
+            case "PARTIAL" -> "已找到相关资料，但来源信息仍不完整。";
+            default -> "暂未找到可靠依据，以上内容仅供参考。";
+        });
         return sb.toString();
     }
 

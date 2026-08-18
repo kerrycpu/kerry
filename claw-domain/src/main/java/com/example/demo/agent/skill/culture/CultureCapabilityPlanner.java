@@ -69,6 +69,15 @@ public class CultureCapabilityPlanner {
                     vision);
         }
 
+        if (isInfluenceAsk(reply)) {
+            String influenceTopic = firstNonBlank(extractTopic(reply), reply);
+            return new CulturePlan(
+                    List.of(CultureCapability.GRAPH_LOOKUP, CultureCapability.EXPLAIN),
+                    influenceTopic,
+                    "",
+                    vision);
+        }
+
         String topic = extractTopic(reply);
         if (!topic.isBlank() && isExplainAsk(reply)) {
             return new CulturePlan(
@@ -135,8 +144,9 @@ public class CultureCapabilityPlanner {
         try {
             String prompt = """
                     你是非遗文化规划器。返回 JSON：
-                    {"capabilities":["lookup"|"identify"|"explain"],"topic":"","ask":""}
+                    {"capabilities":["lookup"|"identify"|"explain"|"graph_lookup"],"topic":"","ask":""}
                     用户想了解非遗/传统文化时给 lookup+explain 并填 topic。
+                    用户问影响、传播、传入、传到、源于等关系时给 graph_lookup+explain。
                     有图片描述且在问「是什么」时给 identify+explain。
                     主题不明时 ask 提问，capabilities 为空。
                     用户：%s
@@ -181,8 +191,14 @@ public class CultureCapabilityPlanner {
             case "explain" -> CultureCapability.EXPLAIN;
             case "identify" -> CultureCapability.IDENTIFY;
             case "lookup" -> CultureCapability.LOOKUP;
+            case "graph_lookup" -> CultureCapability.GRAPH_LOOKUP;
             default -> null;
         };
+    }
+
+    private static boolean isInfluenceAsk(String m) {
+        return m.contains("影响") || m.contains("传播") || m.contains("传入")
+                || m.contains("传到") || m.contains("源于");
     }
 
     private static boolean isExplainAsk(String m) {

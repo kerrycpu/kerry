@@ -23,6 +23,14 @@ class CultureCapabilityPlannerTest {
     }
 
     @Test
+    void plan_influenceQuestionUsesGraphLookup() {
+        CulturePlan plan = planner.plan("中国怎么影响日本", "", CultureTaskContext.empty(0));
+
+        assertEquals(List.of(CultureCapability.GRAPH_LOOKUP, CultureCapability.EXPLAIN), plan.capabilities());
+        assertTrue(plan.askUser().isBlank());
+    }
+
+    @Test
     void plan_introSuzhouEmbroidery() {
         CulturePlan plan = planner.plan("介绍一下苏绣", "", CultureTaskContext.empty(0));
 

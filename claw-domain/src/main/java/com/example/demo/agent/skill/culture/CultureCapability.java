@@ -9,5 +9,7 @@ public enum CultureCapability {
     /** 从视觉描述识别文化对象 */
     IDENTIFY,
     /** 结构化非遗条目检索 */
-    LOOKUP
+    LOOKUP,
+    /** 只读文化关系图中的传播边 */
+    GRAPH_LOOKUP
 }
