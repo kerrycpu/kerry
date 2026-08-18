@@ -8,6 +8,7 @@ const NAV = [
   { id: 'dashboard', label: '仪表盘' },
   { id: 'logs', label: '调用日志' },
   { id: 'memory', label: '记忆空间' },
+  { id: 'culture', label: '文化' },
   { id: 'capabilities', label: '能力总览' },
   { id: 'settings', label: '设置' },
 ];

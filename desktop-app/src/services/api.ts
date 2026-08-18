@@ -28,6 +28,18 @@ export interface StreamChatParams {
   fileBase64?: string;
 }
 
+/** 查询指定会话的最新回复（断连回取）。 */
+export async function fetchLatestReply(
+  sessionId: string,
+): Promise<{ reply: string; thinking?: string } | null> {
+  const res = await fetch(url(`/api/desktop/chat/latest?sessionId=${encodeURIComponent(sessionId)}`), {
+    headers: authHeaders(),
+  });
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(`Latest reply HTTP ${res.status}`);
+  return (await res.json()) as { reply: string; thinking?: string };
+}
+
 /** SSE 流式聊天：返回 ReadableStream 供调用方逐行解析 NDJSON。 */
 export async function streamChat(
   params: StreamChatParams,
@@ -87,6 +99,15 @@ export async function fetchRecentTraces(limit = 30): Promise<TraceEntry[]> {
 
 // ── 仪表盘 ──
 
+export interface DailyStatsBucket {
+  date: string;
+  requests: number;
+  totalLatencyMs: number;
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+}
+
 export interface StatsSummary {
   requestCount: number;
   totalLatencyMs: number;
@@ -94,6 +115,7 @@ export interface StatsSummary {
   completionTokens: number;
   totalTokens: number;
   byHandler: HandlerBucket[];
+  byDay: DailyStatsBucket[];
 }
 
 export interface HandlerBucket {
@@ -103,8 +125,13 @@ export interface HandlerBucket {
   displayName: string;
 }
 
-export async function fetchStats(period: 'today' | 'week'): Promise<StatsSummary> {
-  const res = await fetch(url(`/api/desktop/stats?period=${period}`), {
+export type StatsPeriod = 'today' | 'week' | '30days' | 'month' | 'lastMonth' | 'custom';
+
+export async function fetchStats(period: StatsPeriod, startDate?: string, endDate?: string): Promise<StatsSummary> {
+  const params = new URLSearchParams({ period });
+  if (startDate) params.set('startDate', startDate);
+  if (endDate) params.set('endDate', endDate);
+  const res = await fetch(url(`/api/desktop/stats?${params.toString()}`), {
     headers: authHeaders(),
   });
   if (!res.ok) throw new Error(`Stats HTTP ${res.status}`);
@@ -209,6 +236,7 @@ export interface ModelConfig {
   text: { model: string; apiUrl: string; enableThinking: boolean; hasApiKey: boolean };
   vision: { model: string; apiUrl: string; enableThinking: boolean; hasApiKey: boolean };
   version: string;
+  ragEnabled: boolean;
 }
 
 export async function fetchModelConfig(): Promise<ModelConfig> {
@@ -222,6 +250,21 @@ export async function fetchModelConfig(): Promise<ModelConfig> {
 export interface ModelPrefsUpdate {
   text?: { model?: string; apiUrl?: string; apiKey?: string; enableThinking?: boolean };
   vision?: { model?: string; apiUrl?: string; apiKey?: string; enableThinking?: boolean };
+}
+
+export async function fetchRagStatus(): Promise<{ enabled: boolean; available: boolean }> {
+  const res = await fetch(url('/api/desktop/settings/rag'), { headers: authHeaders() });
+  if (!res.ok) throw new Error(`RAG status HTTP ${res.status}`);
+  return res.json() as Promise<{ enabled: boolean; available: boolean }>;
+}
+
+export async function setRagEnabled(enabled: boolean): Promise<void> {
+  const res = await fetch(url('/api/desktop/settings/rag'), {
+    method: 'PUT',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ enabled }),
+  });
+  if (!res.ok) throw new Error(`RAG toggle HTTP ${res.status}`);
 }
 
 export async function updateModelConfig(prefs: ModelPrefsUpdate): Promise<void> {
@@ -253,9 +296,23 @@ export function parseStreamLine(line: string): StreamEvent | null {
 
 // ── 能力总览 ──
 
+export interface CapabilityEntry {
+  name: string;
+  description: string;
+  enabled: boolean;
+}
+
 export interface CapabilityInfo {
-  tools: { name: string; description: string; hasParams: boolean }[];
-  skills: { name: string; description: string; keywords: string[] }[];
+  tools: (CapabilityEntry & { hasParams: boolean })[];
+  skills: (CapabilityEntry & { keywords: string[] })[];
+}
+
+export interface CapabilityToggleResult {
+  saved: boolean;
+  name: string;
+  enabled: boolean;
+  disabledTools?: string[];
+  disabledSkills?: string[];
 }
 
 export async function fetchCapabilities(): Promise<CapabilityInfo> {
@@ -264,6 +321,160 @@ export async function fetchCapabilities(): Promise<CapabilityInfo> {
   });
   if (!res.ok) throw new Error(`Capabilities HTTP ${res.status}`);
   return res.json() as Promise<CapabilityInfo>;
+}
+
+export async function toggleTool(name: string, enabled: boolean): Promise<CapabilityToggleResult> {
+  const res = await fetch(url('/api/desktop/capabilities/tool'), {
+    method: 'PUT',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ name, enabled }),
+  });
+  if (!res.ok) throw new Error(`Toggle tool HTTP ${res.status}`);
+  return res.json() as Promise<CapabilityToggleResult>;
+}
+
+export async function toggleSkill(name: string, enabled: boolean): Promise<CapabilityToggleResult> {
+  const res = await fetch(url('/api/desktop/capabilities/skill'), {
+    method: 'PUT',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ name, enabled }),
+  });
+  if (!res.ok) throw new Error(`Toggle skill HTTP ${res.status}`);
+  return res.json() as Promise<CapabilityToggleResult>;
+}
+
+export interface HeritageItem {
+  id: string;
+  name: string;
+  aliases: string[];
+  category: string;
+  region: string;
+  coverImage: string;
+  history: string;
+  features: string;
+  process: string;
+  culture: string;
+  related: string;
+  modern: string;
+  favorite: boolean;
+}
+
+export interface HeritagePage {
+  items: HeritageItem[];
+  total: number;
+  page: number;
+  size: number;
+  categories: string[];
+  regions: string[];
+}
+
+export interface HeritageQuery {
+  keyword?: string;
+  category?: string;
+  region?: string;
+  page?: number;
+  size?: number;
+}
+
+async function heritageFetch(path: string, init?: RequestInit): Promise<Response> {
+  try {
+    return await fetch(url(path), init);
+  } catch (error) {
+    if (error instanceof TypeError) {
+      throw new Error('无法连接后端服务，请先启动 8080 端口的服务');
+    }
+    throw error;
+  }
+}
+
+export async function fetchHeritagePage(query: HeritageQuery = {}): Promise<HeritagePage> {
+  const params = new URLSearchParams();
+  if (query.keyword) params.set('keyword', query.keyword);
+  if (query.category) params.set('category', query.category);
+  if (query.region) params.set('region', query.region);
+  params.set('page', String(query.page ?? 0));
+  params.set('size', String(query.size ?? 12));
+  const res = await heritageFetch(`/api/desktop/heritage?${params.toString()}`, { headers: authHeaders() });
+  if (!res.ok) throw new Error(`Heritage page HTTP ${res.status}`);
+  return res.json() as Promise<HeritagePage>;
+}
+
+export async function fetchHeritageDetail(id: string): Promise<HeritageItem> {
+  const res = await heritageFetch(`/api/desktop/heritage/${encodeURIComponent(id)}`, { headers: authHeaders() });
+  if (res.status === 404) throw new Error('未找到该非遗项目');
+  if (!res.ok) throw new Error(`Heritage detail HTTP ${res.status}`);
+  return res.json() as Promise<HeritageItem>;
+}
+
+export async function fetchHeritageRecommendations(limit = 6): Promise<HeritageItem[]> {
+  const res = await heritageFetch(`/api/desktop/heritage/recommendations?limit=${limit}`, { headers: authHeaders() });
+  if (!res.ok) throw new Error(`Heritage recommendations HTTP ${res.status}`);
+  const body = (await res.json()) as { items: HeritageItem[] };
+  return body.items;
+}
+
+export async function fetchHeritageFavorites(): Promise<HeritageItem[]> {
+  const res = await heritageFetch('/api/desktop/heritage/favorites', { headers: authHeaders() });
+  if (!res.ok) throw new Error(`Heritage favorites HTTP ${res.status}`);
+  const body = (await res.json()) as { items: HeritageItem[] };
+  return body.items;
+}
+
+export async function toggleHeritageFavorite(id: string, favorite: boolean): Promise<{ favorite: boolean; item?: HeritageItem }> {
+  const res = await heritageFetch(`/api/desktop/heritage/${encodeURIComponent(id)}/favorite`, {
+    method: favorite ? 'PUT' : 'DELETE',
+    headers: authHeaders(),
+  });
+  if (!res.ok) throw new Error(`Heritage favorite HTTP ${res.status}`);
+  if (res.status === 204) return { favorite: false };
+  const item = (await res.json()) as HeritageItem;
+  return { favorite: item.favorite === true, item };
+}
+
+export interface CultureGraphMember {
+  id: number;
+  medium: string;
+  timeLabel: string;
+  confidence: 'certain' | 'likely' | 'disputed';
+  sourceTitle: string;
+  sourceUrl?: string;
+  sourceCite?: string;
+  note?: string;
+}
+
+export interface CultureGraphNode {
+  id: string;
+  displayName: string;
+  kind: string;
+  lng: number | null;
+  lat: number | null;
+  hasChildren: boolean;
+  external: boolean;
+}
+
+export interface CultureGraphEdge {
+  fromId: string;
+  toId: string;
+  memberCount: number;
+  members: CultureGraphMember[];
+}
+
+export interface CultureGraphPage {
+  parent: { id: string | null; name: string; displayName: string } | null;
+  breadcrumbs: { id: string | null; displayName: string }[];
+  nodes: CultureGraphNode[];
+  edges: CultureGraphEdge[];
+}
+
+export async function fetchCultureGraph(parentId?: string): Promise<CultureGraphPage> {
+  const params = new URLSearchParams();
+  if (parentId) params.set('parentId', parentId);
+  const qs = params.toString();
+  const res = await heritageFetch(`/api/desktop/culture-graph${qs ? `?${qs}` : ''}`, { headers: authHeaders() });
+  if (res.status === 503) throw new Error('图谱暂不可用');
+  if (res.status === 404) throw new Error('未找到该层节点');
+  if (!res.ok) throw new Error(`Culture graph HTTP ${res.status}`);
+  return res.json() as Promise<CultureGraphPage>;
 }
 
 // ── 本地认证 ──

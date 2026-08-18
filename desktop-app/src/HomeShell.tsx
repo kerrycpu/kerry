@@ -8,6 +8,7 @@ import MemoryView from './views/MemoryView';
 import SettingsView from './views/SettingsView';
 import CapabilityView from './views/CapabilityView';
 import LogView from './views/LogView';
+import CultureShell from './views/CultureShell';
 import avatarBot from './assets/avatar-bot.png';
 import avatarUser from './assets/avatar-user.png';
 import {
@@ -227,6 +228,8 @@ export default function HomeShell() {
           <CapabilityView />
         ) : mainView === 'logs' ? (
           <LogView />
+        ) : mainView === 'culture' ? (
+          <CultureShell />
         ) : null}
 
         <div style={{ display: mainView === 'chat' ? 'flex' : 'none', flex: 1, minHeight: 0, flexDirection: 'column' }}>
