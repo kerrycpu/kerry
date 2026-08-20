@@ -103,6 +103,8 @@ iLink 不支持 bot 主动发语音条，MP3 文件卡片是绕道方案。
 |------|------|------|------|------|
 | 短期对话 | Redis | `MemoryService` | `LlmService.append` | `PromptBuilder.buildHistory` |
 | 长期事实 | PostgreSQL pgvector | `MemoryService` | 用户说「记住」→ `LongTermMemoryExtractor` 异步 LLM 提取 → `remember` | `PromptBuilder.buildLongTermContext`（语义 recall） |
+| RAG 知识库 | PostgreSQL `knowledge_chunks` | `KnowledgeBaseService` | 桌面/API 上传文档；ProvICH 名录批量导入 | `PromptBuilder` / `MemoryService.buildKnowledgeContext` |
+| 文化关系图 | PostgreSQL `culture_nodes/edges` | `CultureGraphService` | 预置带出处的边，运行时不让 LLM 直接写边 | 桌面视野 API + Culture `GRAPH_LOOKUP` |
 | 媒体暂存 | 进程内 | `ContextMemory` | Handler/Tool | Tool 消费 |
 | Agent Trace | H2 | `TraceStore` | `AgentTraceRecorder` | 运维查询 |
 
@@ -110,32 +112,28 @@ iLink 不支持 bot 主动发语音条，MP3 文件卡片是绕道方案。
 
 ---
 
-## 12. Skill 工作流（出行规划）怎么做的？
+## 12. 出行规划（Travel Capability）怎么做的？
 
-**触发**：`AgentDispatcher` 在 ChatHandler 之前调用 `SkillExecutor.tryHandle()`，语义匹配到 `TravelSkill` 则接管。
+**默认路径**：`AgentDispatcher` 命中 Travel 后走 `TravelCapabilityExecutor`。Agent 按本轮意图选能力（车票/天气/攻略等），**不是**固定步骤表，也**不是** Workflow。
 
-**链路**：
+**旧回退**：`agent.travel.capability-path=false` 时才走 `SkillExecutor` + `TravelSkill`（槽位 → 确认 → 分步 → LLM 中控）。不要把这条叫做 Workflow。
+
+**与滴滴的区别**：打车是 **Workflow**（`DidiSkillExecutor` 状态机）；出行咨询是 **Capability**。
+
+**链路（默认 Capability）**：
 
 ```
 用户 "帮我规划去黔东南"
     ↓
-SkillExecutor Phase A: LLM 提取槽位 → 确认
+TravelCapabilityExecutor 规划本轮能力
     ↓
-Phase B 分步执行:
-  TrainStationResolver: 黔东南 → train_to=凯里南
-  train_ticket(杭州, 凯里南, date)
-  web_search / amap(景点/酒店/美食/路线)
-  WeatherCityResolver: destination → weather_city
-  weather(weather_city)
+TrainStationResolver: 黔东南 → 凯里南
+train_ticket / weather / web_search / amap（按规划调用，可只有一张票）
     ↓
-每步后 LLM 中控: CONTINUE / SKIP / FILL / ASK
-    ↓
-Phase C: summaryPrompt + 步骤结果 → LLM 汇总 → 回复
+汇总回复；失败说清原因
 ```
 
-**与 Function Calling 区别**：步骤顺序固定、槽位可确认、OPTIONAL 失败不中断；简单单工具问题仍走 ChatHandler。
-
-**关键类**：`SkillExecutor`、`TravelSkill`、`TrainStationResolver`、`WeatherCityResolver`。
+**关键类**：`TravelCapabilityExecutor`、`TrainStationResolver`、`WeatherCityResolver`。回退路径才是 `SkillExecutor`、`TravelSkill`。
 
 ---
 
@@ -151,6 +149,46 @@ TrainTicketParser  解析 pipe 分隔行
 
 **弃用 MCP 原因**：原 12306 MCP 调用的 `/otn/leftTicket/query` 返回 404，`queryG` 可用。
 
-**Skill 层站名映射**：用户说「黔东南」时，`TrainStationResolver` 在查票前映射为「凯里南」，避免 `未找到对应车站` 并减少反问用户。
+**Travel Capability 站名映射**：用户说「黔东南」时，`TrainStationResolver` 在查票前映射为「凯里南」，避免 `未找到对应车站` 并减少反问用户。
 
 配置：`train.enabled`、`train.http.connect-timeout`、`train.http.read-timeout`、`train.station-js-url`。
+
+---
+
+## 14. 非遗目录数据从哪来？
+
+**两条路径，不要混成一张表。**
+
+**Culture Agent LOOKUP**（聊天讲解）：
+
+```
+findByNameOrAlias → HeritageCatalogService（heritage-seed.json，含讲解长文/封面）
+    ↓ 未命中
+MemoryService / KnowledgeBaseService.retrieve（全局 RAG，含 ProvICH 分块）
+    ↓ 仍无
+来源核验 Skill / web_search（可关）
+```
+
+**桌面「文化 → 非遗目录」**：不把种子 JSON 当主数据。`HeritageController` 注入 `HeritageCatalogQueries`，`@Primary` 实现是 `HeritageRagCatalogService`：
+
+- 无关键词：SQL 分页列出 `doc_id` 为 `heritage-provich-2005-2024-projects` / `...-inheritors` 的 `knowledge_chunks`
+- 有关键词：embedding 相似度（失败则正文 ILIKE）
+- 库空或 PG 不可用：回退种子 JSON（苏绣 / 京剧脸谱 / 剪纸）
+
+导入：桌面 HTTP（multipart ≥ 32MB）或 `claw-app` 的 `HeritageImportCli`（仓库根跑，参数为 xls）。当前库约 2.0 万项目 + 2.2 万传承人。分块没有种子里的讲解长文，详情只还原类别、地区、批次、DOI。
+
+---
+
+## 15. 文化关系图怎么做的？和名录什么关系？
+
+图是文明圈/文化区之间的**影响/传播边**，不是非遗项目点。数据在 PostgreSQL `culture_nodes` / `culture_edges`，边必须带出处；名录（种子 + ProvICH RAG）**不写入**边表。
+
+```
+桌面「文化」默认标签 → CultureGraphView（React Flow）
+    → adapter 只读视野 API → CultureGraphService
+
+Agent 问「传到 / 源于 / 影响」→ CultureCapabilityExecutor.GRAPH_LOOKUP
+    → 只读已入库边；图里没有的关系不得写成已入库事实
+```
+
+侧栏只有一项「文化」：关系图默认，非遗目录为子页。「查看相关非遗」切到目录并带过滤，失败则空列表，不编项目。设计见 `docs/design/culture-knowledge-graph-design.md`。

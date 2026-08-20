@@ -1,6 +1,9 @@
-# Skill 工作流框架设计
+# 遗留：SkillExecutor 步骤表（Travel 旧路径）
 
-> **状态**：已实现（TravelSkill 为首个示例）。本文档描述当前代码行为，供后续 Skill 扩展参考。
+> **状态**：已被 **Capability / Workflow** 分层替代默认行为。  
+> Travel 默认走 `TravelCapabilityExecutor`；滴滴 / 麦当劳 / Resume 是 **Workflow**，从来不是本文件里的 `Skill` 接口。  
+> 本文仅描述 `SkillExecutor` + `TravelSkill` 回退路径（`agent.travel.capability-path=false`）。  
+> 现行抽象见 `docs/design/agent-capability-workflow-design.md`、`docs/架构规范.md` 文首术语表。
 
 ---
 

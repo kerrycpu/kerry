@@ -1,8 +1,8 @@
-# 306-token — 微信 AI 机器人
+# 306-token — 微信 + 桌面 AI 助手
 
-基于 Spring Boot 的微信 Clawbot 机器人，通过 iLink SDK 接入微信，LLM 自主调用工具回复。支持文本对话、图片理解、语音识别与合成、天气查询、短期/长期记忆。
+基于 Spring Boot 的微信 Clawbot 机器人，通过 iLink SDK 接入微信，同一套后端也驱动 Tauri 桌面端。LLM 自主调用工具回复。支持文本/图片/语音、出行与生活服务、非遗文化（省级名录向量检索 + 关系图谱）、短期/长期记忆与 RAG 知识库。
 
-**技术栈**：Spring Boot 4.1 / Java 21 / iLink SDK / Qwen3.7-Plus + DeepSeek / Redis（短期记忆）/ PostgreSQL+pgvector（长期记忆，可选）/ H2（Trace）/ 百度 ASR+TTS
+**技术栈**：Spring Boot 4.1 / Java 21 / Maven 5 模块 / iLink SDK / Qwen3.7-Plus + DeepSeek / Redis（短期记忆）/ PostgreSQL+pgvector（长期记忆与 RAG）/ H2（Trace）/ 百度 ASR+TTS / Tauri + React 桌面端 / Ollama（本地 Embedding，可选）
 
 ---
 
@@ -14,7 +14,8 @@
 - Maven 3.8+
 - Redis（短期对话记忆，默认 `localhost:6379`）
 - 微信 Clawbot 插件 + iLink SDK 2.3.3
-- PostgreSQL + pgvector（长期记忆，可选，需 `agent.memory.long-term.enabled=true`）
+- PostgreSQL + pgvector（长期记忆与 RAG；`agent.memory.long-term.enabled=true`，`agent.rag.enabled=true`）
+- Ollama + `nomic-embed-text`（本地 Embedding；也可用 OpenAI 兼容接口）
 
 ### 1. 配置 API Key
 
@@ -77,11 +78,13 @@ java -jar claw-app/target/claw-app-0.0.1-SNAPSHOT.jar --spring.profiles.active=l
 ## 基本架构
 
 ```
-用户发消息 → iLink SDK 回调 → 异步线程池 → Agent 责任链 → Handler 匹配
+用户发消息 → iLink SDK 或桌面 NDJSON → 异步线程池 → Agent 责任链 → Handler 匹配
     ├─ 图片 → 视觉模型描述 → 存 ContextMemory（暂存）→ 等文字追问
     ├─ 语音 → 百度 ASR → 文字 → LLM
-    └─ 文字 → LLM Function Calling → 调 Tool → 组织回复
-        Prompt ← MemoryService（长期 recall + 短期历史）
+    └─ 文字 → 路由：Travel/Culture/滴滴/麦当劳/简历 或 ChatHandler
+        Chat：LLM Function Calling → 调 Tool → 组织回复
+        Culture：种子目录精确命中 → RAG 检索 → 可选来源核验；关系问题走 GRAPH_LOOKUP
+        Prompt ← MemoryService（长期 recall + 短期历史 + 知识库 RAG）
         回复后 → MemoryService.append（Redis 短期）
         用户说「记住」→ 异步 LLM 提取 → MemoryService.remember（PG pgvector）
         回复 → ReplyService（短文字→TTS MP3，长文字→纯文本）
@@ -124,14 +127,34 @@ ChatHandler → LlmService（循环 ≤5 轮）
 
 ---
 
+## 桌面端
+
+`desktop-app/`（不进 Maven）：Tauri 三窗口（悬浮球 / 快捷聊天 / 主界面）。主界面侧栏：聊天、仪表盘、调用日志、记忆空间、**文化**（关系图 + 非遗目录）、能力总览、设置。
+
+启动：`cd desktop-app && npm run tauri:dev:home`。须先绑定微信，见 [desktop-app/README.md](desktop-app/README.md)。
+
+**非遗目录**：列表/搜索走 PostgreSQL `knowledge_chunks`（ProvICH 省级项目 + 传承人，约 4.2 万条）。有关键词时向量检索，浏览走 SQL 分页；库空则回退 classpath `heritage-seed.json`（3 条讲解种子）。Culture Agent 精确查找仍先种子再 RAG。图谱与名录分离，见 [docs/design/culture-knowledge-graph-design.md](docs/design/culture-knowledge-graph-design.md)。批量导入可用 `claw-app` 的 `HeritageImportCli`（仓库根运行，参数为 xls 路径）；HTTP 导入需 `spring.servlet.multipart.max-file-size` ≥ 32MB。
+
+---
+
 ## 扩展
 
 - **新命令**：`handler/impl/` 下实现 `MessageHandler`，贴 `@Component` + `@Order`
 - **新工具**：`tool/impl/` 下实现 `Tool`，贴 `@Component`
+- **新 Capability**（Travel/Culture 一类可组合能力）：`claw-domain` Executor + Contributor，不要做成步骤表
+- **新 Workflow**（滴滴/麦当劳/简历一类强约束流程）：`claw-domain` 状态机；不要实现 `Skill` 接口
 - **换模型**：改 `application-local.properties` 中的 API 地址和模型名
 
 ---
 
 ## 详细文档
 
-架构细节、完整类职责、消息流程、语音链路由浅入深见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
+| 文档 | 内容 |
+|------|------|
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | 分层、消息流程、Tool 清单 |
+| [docs/架构规范.md](docs/架构规范.md) | 模块边界、包放置、新增功能指南 |
+| [docs/INTERVIEW_QA.md](docs/INTERVIEW_QA.md) | 语音 / TTS / Function Calling / Travel Capability / 非遗 |
+| [docs/MEMORY_DESIGN.md](docs/MEMORY_DESIGN.md) | 记忆分层；文首标明已落地 vs 规划 |
+| [docs/PPT-汇报内容.md](docs/PPT-汇报内容.md) | 功能向汇报提纲 |
+| [docs/design/culture-knowledge-graph-design.md](docs/design/culture-knowledge-graph-design.md) | 文化关系图 |
+| [docs/superpowers/specs/2026-08-06-heritage-rag-ingestion-design.md](docs/superpowers/specs/2026-08-06-heritage-rag-ingestion-design.md) | 省级名录 RAG 与桌面目录 |
