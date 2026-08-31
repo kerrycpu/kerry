@@ -1,7 +1,7 @@
 package com.example.demo.agent.tool.impl;
 
 import com.example.demo.agent.memory.ContextMemory;
-import com.example.demo.agent.memory.PendingVoiceData;
+import com.example.demo.agent.memory.pending.PendingVoiceData;
 import com.example.demo.agent.tool.Tool;
 import com.example.demo.service.speech.asr.SpeechService;
 import lombok.RequiredArgsConstructor;

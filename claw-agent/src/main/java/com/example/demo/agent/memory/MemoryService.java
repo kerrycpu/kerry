@@ -2,11 +2,16 @@ package com.example.demo.agent.memory;
 
 import com.example.demo.agent.llm.PromptBuilder;
 import com.example.demo.agent.llm.SummaryService;
+import com.example.demo.agent.memory.conversation.ConversationRepository;
+import com.example.demo.agent.memory.conversation.ConversationStore;
 import com.example.demo.agent.memory.longterm.EmbeddingService;
 import com.example.demo.agent.memory.longterm.InMemoryLongTermMemoryRepository;
 import com.example.demo.agent.memory.longterm.LongTermMemoryRepository;
 import com.example.demo.agent.memory.rag.KnowledgeBaseService;
 import com.example.demo.agent.memory.rag.KnowledgeRepository;
+import com.example.demo.agent.memory.session.SessionContext;
+import com.example.demo.agent.memory.session.WorkMemory;
+import com.example.demo.agent.memory.session.WorkMemoryStore;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -264,6 +269,15 @@ public class MemoryService {
      *
      * @return 文档摘要列表
      */
+    public KnowledgeBaseService.ImportSummary ingestTexts(
+            String docId, String docName, List<String> texts, String userId) {
+        if (knowledgeBaseService == null) {
+            int input = texts == null ? 0 : texts.size();
+            return new KnowledgeBaseService.ImportSummary(input, 0, 0, input, false, true);
+        }
+        return knowledgeBaseService.ingestTexts(docId, docName, texts, userId);
+    }
+
     public List<KnowledgeRepository.DocInfo> listKnowledgeDocs() {
         if (knowledgeBaseService == null) {
             return List.of();
@@ -509,4 +523,3 @@ public class MemoryService {
                 || q.contains("未完成") || q.contains("进行中"));
     }
 }
-

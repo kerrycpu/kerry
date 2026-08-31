@@ -1,8 +1,8 @@
 package com.example.demo.agent.tool.impl;
 
 import com.example.demo.agent.memory.ContextMemory;
-import com.example.demo.agent.memory.DidiOrderRecord;
-import com.example.demo.agent.memory.PendingDidiRide;
+import com.example.demo.agent.memory.workflow.DidiOrderRecord;
+import com.example.demo.agent.memory.workflow.PendingDidiRide;
 import com.example.demo.service.didi.DidiRideOutcome;
 import com.example.demo.service.didi.DidiRideService;
 import org.junit.jupiter.api.BeforeEach;

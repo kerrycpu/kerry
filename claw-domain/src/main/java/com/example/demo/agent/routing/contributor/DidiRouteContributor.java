@@ -11,7 +11,7 @@ import com.example.demo.agent.routing.SkillStepCard;
 import com.example.demo.agent.skill.didi.DidiIntent;
 import com.example.demo.agent.skill.didi.DidiRideSession;
 import com.example.demo.agent.skill.didi.DidiRideSessionStore;
-import com.example.demo.agent.skill.didi.DidiSkillExecutor;
+import com.example.demo.agent.skill.didi.DidiWorkflowGraph;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
@@ -29,19 +29,19 @@ import java.util.Optional;
 public class DidiRouteContributor implements SkillRouteContributor {
 
     private final DidiRideSessionStore didiSessionStore;
-    private final DidiSkillExecutor didiSkillExecutor;
+    private final DidiWorkflowGraph didiWorkflowGraph;
     private final ContextMemory contextMemory;
 
     /**
      * @param didiSessionStore  滴滴会话
-     * @param didiSkillExecutor 滴滴执行器
+     * @param didiWorkflowGraph 滴滴 Workflow 图
      * @param contextMemory     session 订单记忆
      */
     public DidiRouteContributor(DidiRideSessionStore didiSessionStore,
-                                DidiSkillExecutor didiSkillExecutor,
+                                DidiWorkflowGraph didiWorkflowGraph,
                                 ContextMemory contextMemory) {
         this.didiSessionStore = didiSessionStore;
-        this.didiSkillExecutor = didiSkillExecutor;
+        this.didiWorkflowGraph = didiWorkflowGraph;
         this.contextMemory = contextMemory;
     }
 
@@ -158,8 +158,7 @@ public class DidiRouteContributor implements SkillRouteContributor {
     public boolean dispatch(String userId, String text, ReplySender sender, RouteDecision decision)
             throws IOException {
         return switch (decision.route()) {
-            case CONTINUE_DIDI -> didiSkillExecutor.handleActiveSession(userId, text, sender);
-            case DIDI -> didiSkillExecutor.handleRouted(userId, text, sender, decision);
+            case CONTINUE_DIDI, DIDI -> didiWorkflowGraph.invoke(userId, text, sender, decision);
             default -> false;
         };
     }

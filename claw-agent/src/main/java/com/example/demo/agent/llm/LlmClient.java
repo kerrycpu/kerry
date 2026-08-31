@@ -56,20 +56,86 @@ public class LlmClient {
         this.modelConfigStore = modelConfigStore;
     }
 
+    /**
+     * 纯文本非流式调用。
+     *
+     * @param prompt 提示词
+     * @return 模型响应
+     */
     public LlmResponse call(String prompt) { return call(null, prompt, null, null); }
+
+    /**
+     * 可选带图的非流式调用。
+     *
+     * @param prompt     提示词
+     * @param imageBytes 视觉输入；纯文本时 null
+     * @return 模型响应
+     */
     public LlmResponse call(String prompt, byte[] imageBytes) { return call(null, prompt, imageBytes, null); }
+
+    /**
+     * 可选带图与 tools 的非流式调用。
+     *
+     * @param prompt     提示词
+     * @param imageBytes 视觉输入；纯文本时 null
+     * @param tools      OpenAI tools；可为 null
+     * @return 模型响应
+     */
     public LlmResponse call(String prompt, byte[] imageBytes, List<Map<String, Object>> tools) {
         return call(null, prompt, imageBytes, tools);
     }
 
-    /** LlmService → 此方法 → 组装 HTTP 请求体（含 tools 数组）→ POST API → 返回 LlmResponse */
+    /**
+     * 标准非流式调用（尊重用户/配置的思考开关）。
+     *
+     * @param userId     用户 ID；可为 null
+     * @param prompt     提示词
+     * @param imageBytes 视觉输入；纯文本时 null
+     * @param tools      OpenAI tools；可为 null
+     * @return 模型响应
+     */
     public LlmResponse call(String userId, String prompt, byte[] imageBytes, List<Map<String, Object>> tools) {
+        boolean v = imageBytes != null;
+        boolean think = resolve(userId, v ? "vision.enable-thinking" : "text.enable-thinking",
+                v ? visionEnableThinking : textEnableThinking);
+        return invoke(userId, prompt, imageBytes, tools, think, null);
+    }
+
+    /**
+     * 结构化抽取调用：强制关闭思考链并限制输出长度，避免桌面流式请求被 Spring 异步超时打断。
+     *
+     * @param prompt    提示词
+     * @param maxTokens 最大生成 token（含输出上限）
+     * @return 模型响应
+     */
+    public LlmResponse callStructured(String prompt, int maxTokens) {
+        return callStructured(prompt, maxTokens, null);
+    }
+
+    /**
+     * 结构化抽取调用（可选附带页面图）：关闭思考链并限制输出长度。
+     *
+     * @param prompt     提示词
+     * @param maxTokens  最大生成 token（含输出上限）
+     * @param imageBytes 视觉输入；纯文本时 null
+     * @return 模型响应
+     */
+    public LlmResponse callStructured(String prompt, int maxTokens, byte[] imageBytes) {
+        return invoke(null, prompt, imageBytes, null, false, maxTokens);
+    }
+
+    private LlmResponse invoke(
+            String userId,
+            String prompt,
+            byte[] imageBytes,
+            List<Map<String, Object>> tools,
+            boolean think,
+            Integer maxTokens) {
         long started = System.nanoTime();
         boolean v = imageBytes != null;
         String key = resolve(userId, v ? "vision.api.key" : "text.api.key", v ? visionApiKey : textApiKey);
         String url = resolve(userId, v ? "vision.api.url" : "text.api.url", v ? visionApiUrl : textApiUrl);
         String model = resolve(userId, v ? "vision.model" : "text.model", v ? visionModel : textModel);
-        boolean think = resolve(userId, v ? "vision.enable-thinking" : "text.enable-thinking", v ? visionEnableThinking : textEnableThinking);
 
         try {
             if (key.isBlank()) throw new IllegalStateException(v ? "未配置视觉模型" : "未配置文本模型");
@@ -77,6 +143,9 @@ public class LlmClient {
             Map<String, Object> body = v
                     ? buildMultimodal(model, prompt, imageBytes, tools, think)
                     : buildText(model, prompt, tools, think);
+            if (maxTokens != null && maxTokens > 0) {
+                body.put("max_tokens", maxTokens);
+            }
 
             HttpHeaders h = new HttpHeaders();
             h.setContentType(MediaType.APPLICATION_JSON);
@@ -84,8 +153,8 @@ public class LlmClient {
             ResponseEntity<String> r = restTemplate.postForEntity(url, new HttpEntity<>(body, h), String.class);
             return parse(r.getBody());
         } finally {
-            log.info("LATENCY stage=llm_http model={} vision={} llmHttpMs={}",
-                    model, v, elapsed(started));
+            log.info("LATENCY stage=llm_http model={} vision={} think={} maxTokens={} llmHttpMs={}",
+                    model, v, think, maxTokens, elapsed(started));
         }
     }
 

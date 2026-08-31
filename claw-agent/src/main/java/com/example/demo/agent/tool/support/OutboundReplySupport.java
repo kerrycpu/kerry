@@ -1,12 +1,13 @@
 package com.example.demo.agent.tool.support;
 
 import com.example.demo.agent.memory.ContextMemory;
-import com.example.demo.agent.memory.DeferredReply;
+import com.example.demo.agent.memory.pending.DeferredReply;
 import com.example.demo.service.reply.ReplyService;
 import com.github.wechat.ilink.sdk.ILinkClient;
 import lombok.extern.slf4j.Slf4j;
 
 import java.io.IOException;
+import java.util.List;
 
 /**
  * 异步图片 outbound 完成后发送延迟文字回复。
@@ -28,18 +29,19 @@ public final class OutboundReplySupport {
      */
     public static void finish(String userId, ILinkClient client,
                               ContextMemory contextMemory, ReplyService replyService) {
-        try {
-            DeferredReply deferred = contextMemory.takeDeferredReply(userId);
-            if (deferred != null && client != null) {
-                replyService.replyPreferringVoice(
-                        userId, client, deferred.text(),
-                        deferred.preferVoice(), deferred.voiceOverride());
-                log.info("├─ [延迟文字回复] {} 字", deferred.text().length());
+        List<DeferredReply> deferredReplies = contextMemory.completeOutboundAndTakeDeferredReplies(userId);
+        if (client == null) {
+            return;
+        }
+        for (DeferredReply deferred : deferredReplies) {
+            try {
+                    replyService.replyPreferringVoice(
+                            userId, client, deferred.text(),
+                            deferred.preferVoice(), deferred.voiceOverride());
+                    log.info("├─ [延迟文字回复] {} 字", deferred.text().length());
+            } catch (IOException e) {
+                log.error("延迟文字回复失败: {}", e.getMessage());
             }
-        } catch (IOException e) {
-            log.error("延迟文字回复失败: {}", e.getMessage());
-        } finally {
-            contextMemory.clearOutboundInFlight(userId);
         }
     }
 }

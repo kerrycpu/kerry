@@ -2,7 +2,7 @@ package com.example.demo.agent.tool.impl;
 
 import com.example.demo.agent.memory.ContextMemory;
 import com.example.demo.agent.memory.MemoryService;
-import com.example.demo.agent.memory.VoiceReplyOptions;
+import com.example.demo.agent.memory.pending.VoiceReplyOptions;
 import com.example.demo.service.speech.voice.UserVoicePreferenceStore;
 import com.example.demo.service.speech.voice.VoiceCatalog;
 import com.example.demo.service.speech.voice.VoicePreferenceResolver;

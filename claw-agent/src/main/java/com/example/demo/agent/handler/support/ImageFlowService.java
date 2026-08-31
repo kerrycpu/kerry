@@ -2,7 +2,7 @@ package com.example.demo.agent.handler.support;
 
 import com.example.demo.agent.llm.LlmClient;
 import com.example.demo.agent.memory.ContextMemory;
-import com.example.demo.agent.memory.PendingImage;
+import com.example.demo.agent.memory.pending.PendingImage;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
@@ -51,14 +51,34 @@ public class ImageFlowService {
                 imageBytes).content();
     }
 
-    /** 缓存最近一张图片的原始 bytes，供下游 Tool（如发票验真）取用。 */
+    /**
+     * 缓存最近一张图片的原始 bytes，供下游 Tool（如发票验真）或简历头像取用。
+     *
+     * @param userId     用户 ID
+     * @param imageBytes 图片二进制；空则忽略
+     */
     public void cacheLastImageBytes(String userId, byte[] imageBytes) {
         if (imageBytes != null && imageBytes.length > 0) {
             lastImageBytes.put(userId, imageBytes);
         }
     }
 
-    /** 取出并删除最近图片 bytes（用后即删，不保留发票数据）。 */
+    /**
+     * 查看最近图片 bytes，不删除（简历头像可复制后再决定是否消费）。
+     *
+     * @param userId 用户 ID
+     * @return 最近一张图；没有时 null
+     */
+    public byte[] peekLastImageBytes(String userId) {
+        return lastImageBytes.get(userId);
+    }
+
+    /**
+     * 取出并删除最近图片 bytes（用后即删，不保留发票数据）。
+     *
+     * @param userId 用户 ID
+     * @return 最近一张图；没有时 null
+     */
     public byte[] takeLastImageBytes(String userId) {
         return lastImageBytes.remove(userId);
     }

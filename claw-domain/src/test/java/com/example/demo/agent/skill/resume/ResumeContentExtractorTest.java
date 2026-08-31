@@ -117,6 +117,8 @@ class ResumeContentExtractorTest {
         ArgumentCaptor<String> promptCaptor = ArgumentCaptor.forClass(String.class);
         verify(llmClient).callStructured(promptCaptor.capture(), eq(ResumeContentExtractor.MAX_OUTPUT_TOKENS), eq(jpeg));
         assertTrue(promptCaptor.getValue().contains("页面图片"));
+        assertTrue(promptCaptor.getValue().contains("skills 必须按分类"));
+        assertTrue(promptCaptor.getValue().contains("education.bullets 只放"));
         verify(llmClient, never()).callStructured(anyString(), anyInt());
     }
 }

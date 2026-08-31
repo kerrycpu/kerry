@@ -70,6 +70,178 @@ class ResumePdfRendererTest {
     }
 
     @Test
+    void fillTemplate_skillCategories_eachOnOwnLine() {
+        ResumeContent content = printedStyleResume();
+        content = new ResumeContent(
+                content.basics(),
+                content.education(),
+                content.internships(),
+                content.experience(),
+                content.projects(),
+                List.of(
+                        "Java：熟悉集合与面向对象。",
+                        "后端开发：熟悉 Spring Boot。"),
+                content.certificates(),
+                content.languages(),
+                content.hobbies(),
+                content.awards());
+        String html = renderer.fillTemplate(content);
+        int java = html.indexOf("Java：熟悉集合");
+        int backend = html.indexOf("后端开发：熟悉");
+        assertTrue(java > 0 && backend > java);
+        assertFalse(html.contains("。、"));
+        int edu = html.indexOf("教育背景");
+        int skill = html.indexOf("专业技能");
+        String eduBlock = html.substring(edu, skill);
+        assertFalse(eduBlock.contains("专业技能：Java 后端"));
+    }
+
+    @Test
+    void expandSkillLines_splitsJoinedCategories() {
+        List<String> lines = ResumePdfRenderer.expandSkillLines(List.of(
+                "Java：熟悉语法。、后端开发：熟悉 Spring。"));
+        assertEquals(2, lines.size());
+        assertTrue(lines.get(0).startsWith("Java："));
+        assertTrue(lines.get(1).startsWith("后端开发："));
+    }
+
+    @Test
+    void fillTemplate_skillCategories_withoutColon_eachOnOwnLine() {
+        ResumeContent content = printedStyleResume();
+        content = new ResumeContent(
+                content.basics(),
+                content.education(),
+                content.internships(),
+                content.experience(),
+                content.projects(),
+                List.of(
+                        "熟练掌握 Java 基础知识，理解面向对象编程思想。",
+                        "熟悉 Spring Boot、Spring MVC 等后端开发框架。",
+                        "熟悉 MySQL 数据库，掌握 SQL 编写与事务。"),
+                content.certificates(),
+                content.languages(),
+                content.hobbies(),
+                content.awards());
+        String html = renderer.fillTemplate(content);
+        int skill = html.indexOf("专业技能");
+        int intern = html.indexOf("实习经历");
+        String skillBlock = html.substring(skill, intern);
+        assertTrue(skillBlock.contains("熟练掌握 Java"));
+        assertTrue(skillBlock.contains("熟悉 Spring Boot"));
+        assertTrue(skillBlock.contains("熟悉 MySQL"));
+        assertFalse(skillBlock.contains("思想。、熟悉 Spring"));
+        assertEquals(3, skillBlock.split("<p class=\"kv\">").length - 1);
+    }
+
+    @Test
+    void expandSkillLines_splitsJoinedCategories_withoutColon() {
+        List<String> lines = ResumePdfRenderer.expandSkillLines(List.of(
+                "熟练掌握 Java 基础知识，理解面向对象。、熟悉 Spring Boot 等后端框架。、熟悉 MySQL 数据库。"));
+        assertEquals(3, lines.size());
+        assertTrue(lines.get(0).startsWith("熟练掌握 Java"));
+        assertTrue(lines.get(1).startsWith("熟悉 Spring"));
+        assertTrue(lines.get(2).startsWith("熟悉 MySQL"));
+    }
+
+    @Test
+    void expandSkillLines_splitsDunhaoBeforeFamiliarWithoutPeriod() {
+        List<String> lines = ResumePdfRenderer.expandSkillLines(List.of(
+                "了解 JVM 内存结构、类加载机制及 GC 基础原理、熟悉 Redis 常用数据结构及应用场景"));
+        assertEquals(2, lines.size());
+        assertTrue(lines.get(0).contains("JVM"));
+        assertTrue(lines.get(1).startsWith("熟悉 Redis"));
+    }
+
+    @Test
+    void expandSkillLines_keepsShortKeywordsTogether() {
+        List<String> lines = ResumePdfRenderer.expandSkillLines(
+                List.of("redis", "spring", "mysql"));
+        assertEquals(List.of("redis", "spring", "mysql"), lines);
+        assertFalse(ResumePdfRenderer.shouldStackSkillLines(lines));
+    }
+
+    @Test
+    void fillTemplate_photo_sitsInHeaderRight() throws Exception {
+        byte[] jpeg = ResumePhotoEmbedTest.colorJpeg(80, 100, java.awt.Color.BLUE);
+        String html = renderer.fillTemplate(printedStyleResume(), "", ResumePdfRenderer.DEFAULT_BASE_FONT, jpeg);
+        assertTrue(html.contains("class=\"header\""));
+        assertTrue(html.contains("class=\"photo\""));
+        assertTrue(html.contains("data:image/jpeg;base64,"));
+        int name = html.indexOf("class=\"name\"");
+        int photo = html.indexOf("class=\"photo\"");
+        assertTrue(name > 0 && photo > name);
+    }
+
+    @Test
+    void fillTemplate_withoutPhoto_omitsPhotoBlock() {
+        String html = renderer.fillTemplate(printedStyleResume());
+        assertFalse(html.contains("class=\"photo\""));
+        assertTrue(html.contains("class=\"header-main\""));
+    }
+
+    @Test
+    void render_withPhoto_embedsInPdf() throws Exception {
+        byte[] jpeg = ResumePhotoEmbedTest.colorJpeg(80, 100, java.awt.Color.BLUE);
+        byte[] pdf = renderer.render(printedStyleResume(), "", ResumePdfRenderer.DEFAULT_BASE_FONT, jpeg);
+        assertTrue(startsWithPdfMagic(pdf));
+        assertTrue(renderer.pageCount(pdf) >= 1);
+    }
+
+    @Test
+    void educationBullets_dropsSkillAndCertCopies() {
+        List<String> kept = ResumePdfRenderer.educationBullets(List.of(
+                "核心课程：数据结构",
+                "专业技能：掌握 Java",
+                "证书：JLPT N3"));
+        assertEquals(List.of("核心课程：数据结构"), kept);
+    }
+
+    @Test
+    void fillTemplate_keepsLanguagesOutOfSkills() {
+        String html = renderer.fillTemplate(printedStyleResume());
+        int skill = html.indexOf("专业技能");
+        int intern = html.indexOf("实习经历");
+        String skillBlock = html.substring(skill, intern);
+        assertFalse(skillBlock.contains("语言"));
+        assertFalse(skillBlock.contains("普通话"));
+    }
+
+    @Test
+    void fillTemplate_projectStackAndIntro_notSquareBullets() {
+        ResumeContent content = new ResumeContent(
+                new ResumeContent.Basics("柯政", "", "", "", "", "", "", "", "", ""),
+                List.of(),
+                List.of(),
+                List.of(),
+                List.of(new ResumeContent.Project(
+                        "拼团营销",
+                        "2026",
+                        List.of(
+                                "技术栈：Java 21 / Spring Boot / Redis",
+                                "项目介绍：对接商城的拼团营销系统。",
+                                "通过策略树完成优惠试算"))),
+                List.of("Java"),
+                List.of(),
+                List.of("普通话"),
+                List.of(),
+                List.of());
+        String html = renderer.fillTemplate(content);
+        assertTrue(html.contains("class=\"project-stack\""));
+        assertTrue(html.contains("class=\"project-intro\""));
+        assertTrue(html.contains("２１") || html.contains("21"));
+        assertTrue(html.contains("Spring Boot"));
+        assertTrue(html.contains("对接商城"));
+        assertTrue(html.contains("策略树"));
+        int stack = html.indexOf("class=\"project-stack\"");
+        int intro = html.indexOf("class=\"project-intro\"");
+        int list = html.indexOf("<ul class=\"bullets\">");
+        assertTrue(stack > 0 && intro > stack && list > intro);
+        String bulletBlock = html.substring(list);
+        assertFalse(bulletBlock.contains("技术栈"));
+        assertFalse(bulletBlock.contains("项目介绍"));
+    }
+
+    @Test
     void fillTemplate_compact_addsBodyClass() {
         String html = renderer.fillTemplate(printedStyleResume(), true);
         assertTrue(html.contains("class=\"compact\""));

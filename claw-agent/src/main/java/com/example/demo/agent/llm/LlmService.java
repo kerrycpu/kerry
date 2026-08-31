@@ -13,9 +13,11 @@ import java.util.Map;
 import java.util.function.Consumer;
 
 /**
- * LLM 编排层——标准 OpenAI Function Calling 循环。
+ * LLM 编排层——标准 Function Calling 循环（≤7 轮）。
  *
- * <p>对相同工具+相同参数的成功调用会去重；若某轮全部为重复，
+ * <p>模型往返走 {@link ChatRoundClient}（LangChain4j）；去重、
+ * {@code disableAfterFirstSuccess}、{@code blocksOtherToolsOnSuccess} 仍在本类处理。
+ * 对相同工具+相同参数的成功调用会去重；若某轮全部为重复，
  * 首轮注入提示后继续循环（避免打断「查数据→写飞书」等多步任务），
  * 连续两轮全重复才强制收尾生成回复。</p>
  */
@@ -25,16 +27,23 @@ public class LlmService {
 
     private static final int MAX_LOOPS = 7;
 
-    private final LlmClient llmClient;
+    private final ChatRoundClient chatRoundClient;
     private final PromptBuilder promptBuilder;
     private final MemoryService memoryService;
     private final ToolRegistry toolRegistry;
     private final AgentTraceRecorder traceRecorder;
 
-    public LlmService(LlmClient llmClient, PromptBuilder promptBuilder,
+    /**
+     * @param chatRoundClient 一轮 LLM 往返（LangChain4j）
+     * @param promptBuilder   提示词
+     * @param memoryService   对话记忆
+     * @param toolRegistry    工具注册表
+     * @param traceRecorder   链路追踪
+     */
+    public LlmService(ChatRoundClient chatRoundClient, PromptBuilder promptBuilder,
                       MemoryService memoryService, ToolRegistry toolRegistry,
                       AgentTraceRecorder traceRecorder) {
-        this.llmClient = llmClient;
+        this.chatRoundClient = chatRoundClient;
         this.promptBuilder = promptBuilder;
         this.memoryService = memoryService;
         this.toolRegistry = toolRegistry;
@@ -106,10 +115,8 @@ public class LlmService {
                 traceRecorder.mark("llm");
 
                 String prompt = promptBuilder.buildPrompt(userId, userMessage, promptContent, toolResults);
-                List<Map<String, Object>> tools = filterToolsAfterDrawio(
-                        filterToolsAfterKaiqiu(
-                                toolRegistry.buildOpenAiTools(userId, userMessage), toolResults),
-                        toolResults);
+                List<Map<String, Object>> tools = applyToolFilters(
+                        toolRegistry.buildOpenAiTools(userId, userMessage), toolResults);
 
                 LlmResponse response;
                 try {
@@ -128,8 +135,7 @@ public class LlmService {
 
                         if (!toolRegistry.has(toolName)
                                 || !toolRegistry.supports(toolName, userId, userMessage)
-                                || isBlockedAfterKaiqiu(toolName, toolResults)
-                                || isBlockedAfterDrawio(toolName, toolResults)) {
+                                || isToolBlockedByPreviousResults(toolName, toolResults)) {
                             log.warn("拒绝不匹配的工具调用: tool={}", toolName);
                             traceRecorder.text("tool", toolName + " ✗");
                             toolResults.add(new PromptBuilder.ToolResult(toolName, args,
@@ -165,8 +171,8 @@ public class LlmService {
                             LlmResponse finalResp = invokeModel(userId, finalPrompt, null, onTextDelta, onThinkingDelta);
                             recordTokenUsage(finalResp);
                             traceRecorder.text("llm_reply", finalResp.content());
-                            memoryService.append(userId, userMessage, finalResp.content());
-                            persistWorkMemory(userId, userMessage, toolResults);
+                            safeMemoryAppend(userId, userMessage, finalResp.content());
+                            safePersistWorkMemory(userId, userMessage, toolResults);
                             traceRecorder.setFinalReply(finalResp.content());
                             return ChatResult.success(finalResp.content());
                         }
@@ -179,8 +185,8 @@ public class LlmService {
                 } else {
                     log.info("LLM 直接回复");
                     traceRecorder.text("llm_reply", response.content());
-                    memoryService.append(userId, userMessage, response.content());
-                    persistWorkMemory(userId, userMessage, toolResults);
+                    safeMemoryAppend(userId, userMessage, response.content());
+                    safePersistWorkMemory(userId, userMessage, toolResults);
                     traceRecorder.setFinalReply(response.content());
                     return ChatResult.success(response.content());
                 }
@@ -197,14 +203,16 @@ public class LlmService {
             LlmResponse finalResp = invokeModel(userId, finalPrompt, null, onTextDelta, onThinkingDelta);
             recordTokenUsage(finalResp);
             traceRecorder.text("llm_reply", finalResp.content());
-            memoryService.append(userId, userMessage, finalResp.content());
-            persistWorkMemory(userId, userMessage, toolResults);
+            safeMemoryAppend(userId, userMessage, finalResp.content());
+            safePersistWorkMemory(userId, userMessage, toolResults);
             traceRecorder.setFinalReply(finalResp.content());
             return ChatResult.success(finalResp.content());
 
         } catch (Exception e) {
             log.error("LLM 处理失败: {}", e.getMessage(), e);
             traceRecorder.fail(e.getMessage());
+            // 清除 Redis 等底层调用遗留的中断标记，避免影响后续 H2 Trace 写入
+            Thread.currentThread().interrupted();
             return ChatResult.failure();
         } finally {
             log.info("LATENCY stage=llm_total llmTotalMs={}", elapsed(totalStarted));
@@ -212,8 +220,9 @@ public class LlmService {
     }
 
     /**
-     * 按是否需要文本流式选择 {@link LlmClient#streamCall} 或 {@link LlmClient#call}。
+     * 按是否需要文本流式选择 {@link ChatRoundClient#stream} 或 {@link ChatRoundClient#complete}。
      *
+     * @param userId          用户 ID
      * @param prompt          完整 prompt
      * @param tools           工具列表；可为 null
      * @param onTextDelta     文本增量；null 则非流式
@@ -226,10 +235,43 @@ public class LlmService {
             List<Map<String, Object>> tools,
             Consumer<String> onTextDelta,
             Consumer<String> onThinkingDelta) {
-        if (onTextDelta != null || onThinkingDelta != null) {
-            return llmClient.streamCall(userId, prompt, null, tools, onTextDelta, onThinkingDelta);
+        if (onTextDelta == null && onThinkingDelta == null) {
+            return chatRoundClient.complete(userId, prompt, tools);
         }
-        return llmClient.call(userId, prompt, null, tools);
+
+        // 工具轮可能先产生面向用户的前置文本，只有确认该轮没有工具调用后才能下发，
+        // 否则工具执行后的最终回复会与前置文本同时显示。
+        StringBuilder pendingText = new StringBuilder();
+        Consumer<String> bufferedTextDelta = onTextDelta == null
+                ? null
+                : piece -> {
+                    if (piece != null && !piece.isEmpty()) {
+                        pendingText.append(piece);
+                    }
+                };
+        LlmResponse response = chatRoundClient.stream(
+                userId, prompt, tools, bufferedTextDelta, onThinkingDelta);
+        if (!response.hasToolCalls() && onTextDelta != null && !pendingText.isEmpty()) {
+            onTextDelta.accept(pendingText.toString());
+        }
+        return response;
+    }
+
+    private void safeMemoryAppend(String userId, String userMessage, String reply) {
+        try {
+            memoryService.append(userId, userMessage, reply);
+        } catch (Exception e) {
+            log.warn("写入对话记忆失败（不影响回复）: {}", e.getMessage());
+        }
+    }
+
+    private void safePersistWorkMemory(
+            String userId, String userMessage, List<PromptBuilder.ToolResult> toolResults) {
+        try {
+            persistWorkMemory(userId, userMessage, toolResults);
+        } catch (Exception e) {
+            log.warn("保存工作记忆失败（不影响回复）: {}", e.getMessage());
+        }
     }
 
     private void persistWorkMemory(
@@ -240,53 +282,47 @@ public class LlmService {
         }
     }
 
-    private List<Map<String, Object>> filterToolsAfterDrawio(
+    /**
+     * 按 Tool 自身声明的过滤规则从可用工具列表中移除已被禁用的工具。
+     * 规则来源：{@link Tool#disableAfterFirstSuccess()}、{@link Tool#blocksOtherToolsOnSuccess()}。
+     */
+    private List<Map<String, Object>> applyToolFilters(
             List<Map<String, Object>> tools, List<PromptBuilder.ToolResult> toolResults) {
-        if (!hasDrawioCreateAttempt(toolResults)) {
+        java.util.Set<String> blocked = collectBlockedToolNames(toolResults);
+        if (blocked.isEmpty()) {
             return tools;
         }
         return tools.stream()
-                .filter(tool -> !"drawio".equals(extractToolName(tool)))
+                .filter(t -> !blocked.contains(extractToolName(t)))
                 .toList();
     }
 
-    private static boolean isBlockedAfterDrawio(String toolName, List<PromptBuilder.ToolResult> toolResults) {
-        return "drawio".equals(toolName) && hasDrawioCreateAttempt(toolResults);
+    /**
+     * 检查工具是否被之前的执行结果屏蔽。
+     */
+    private boolean isToolBlockedByPreviousResults(String toolName, List<PromptBuilder.ToolResult> toolResults) {
+        return collectBlockedToolNames(toolResults).contains(toolName);
     }
 
-    /** 同一轮对话内 drawio create 只允许执行一次（避免 LLM 因描述微变反复重试）。 */
-    private static boolean hasDrawioCreateAttempt(List<PromptBuilder.ToolResult> toolResults) {
-        return toolResults.stream().anyMatch(tr ->
-                "drawio".equals(tr.tool())
-                        && isDrawioCreate(tr.input())
-                        && tr.result() != null
-                        && !tr.result().startsWith("调用被拒绝"));
-    }
-
-    private static boolean isDrawioCreate(String args) {
-        return args != null && args.replaceAll("\\s+", "").contains("\"action\":\"create\"");
-    }
-
-    private List<Map<String, Object>> filterToolsAfterKaiqiu(
-            List<Map<String, Object>> tools, List<PromptBuilder.ToolResult> toolResults) {
-        if (!hasSuccessfulKaiqiuResult(toolResults)) {
-            return tools;
+    /**
+     * 扫描已执行结果，收集应被禁用的工具名。
+     */
+    private java.util.Set<String> collectBlockedToolNames(List<PromptBuilder.ToolResult> toolResults) {
+        java.util.Set<String> blocked = new java.util.HashSet<>();
+        for (PromptBuilder.ToolResult tr : toolResults) {
+            if (!isSuccessfulToolResult(tr.result())) {
+                continue;
+            }
+            com.example.demo.agent.tool.Tool tool = toolRegistry.get(tr.tool());
+            if (tool == null) {
+                continue;
+            }
+            if (tool.disableAfterFirstSuccess()) {
+                blocked.add(tool.name());
+            }
+            blocked.addAll(tool.blocksOtherToolsOnSuccess());
         }
-        return tools.stream()
-                .filter(tool -> !"web_search".equals(extractToolName(tool)))
-                .toList();
-    }
-
-    private static boolean isBlockedAfterKaiqiu(String toolName, List<PromptBuilder.ToolResult> toolResults) {
-        return "web_search".equals(toolName) && hasSuccessfulKaiqiuResult(toolResults);
-    }
-
-    private static boolean hasSuccessfulKaiqiuResult(List<PromptBuilder.ToolResult> toolResults) {
-        return toolResults.stream().anyMatch(tr ->
-                "kaiqiu".equals(tr.tool())
-                        && tr.result() != null
-                        && !tr.result().startsWith("错误")
-                        && !tr.result().startsWith("调用被拒绝"));
+        return blocked;
     }
 
     @SuppressWarnings("unchecked")
@@ -333,9 +369,6 @@ public class LlmService {
 
     private static boolean isDuplicateToolCall(
             List<PromptBuilder.ToolResult> toolResults, String toolName, String args) {
-        if ("drawio".equals(toolName) && isDrawioCreate(args)) {
-            return hasDrawioCreateAttempt(toolResults);
-        }
         String normalized = normalizeToolArgs(args);
         return toolResults.stream().anyMatch(tr ->
                 toolName.equals(tr.tool())

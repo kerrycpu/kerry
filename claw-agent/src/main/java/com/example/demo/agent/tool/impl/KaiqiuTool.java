@@ -69,6 +69,12 @@ public class KaiqiuTool implements Tool {
         );
     }
 
+    /** kaiqiu 成功后禁止再调 web_search，避免 LLM 忽略 kaiqiu 结果又去搜。 */
+    @Override
+    public java.util.List<String> blocksOtherToolsOnSuccess() {
+        return java.util.List.of("web_search");
+    }
+
     @Override
     public String execute(String input) {
         String action = ToolJson.field(input, "action", "list").trim().toLowerCase();

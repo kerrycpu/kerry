@@ -1,7 +1,7 @@
 package com.example.demo.agent.memory.redis;
 
-import com.example.demo.agent.memory.ConversationMessage;
-import com.example.demo.agent.memory.ConversationRepository;
+import com.example.demo.agent.memory.conversation.ConversationMessage;
+import com.example.demo.agent.memory.conversation.ConversationRepository;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -76,27 +76,32 @@ public class RedisConversationRepository implements ConversationRepository {
             redis.opsForList().trim(key, -maxStorageMessages, -1);
             redis.expire(key, ttl.toSeconds(), TimeUnit.SECONDS);
         } catch (Exception e) {
-            log.error("Redis 对话写入失败 userId={}: {}", userId, e.getMessage());
+            log.warn("Redis 对话写入失败（不影响回复） userId={}: {}", userId, e.getMessage());
         }
     }
 
     @Override
     public List<ConversationMessage> loadRecent(String userId, int maxRounds) {
-        String redisKey = key(userId);
-        int limit = Math.max(maxRounds, 1) * 2;
-        List<String> raw = redis.opsForList().range(redisKey, -limit, -1);
-        if (raw == null || raw.isEmpty()) {
+        try {
+            String redisKey = key(userId);
+            int limit = Math.max(maxRounds, 1) * 2;
+            List<String> raw = redis.opsForList().range(redisKey, -limit, -1);
+            if (raw == null || raw.isEmpty()) {
+                return List.of();
+            }
+            refreshTtl(redisKey);
+            List<ConversationMessage> messages = new ArrayList<>(raw.size());
+            for (String item : raw) {
+                StoredMessage stored = parse(item);
+                if (stored != null) {
+                    messages.add(new ConversationMessage(stored.role(), stored.content()));
+                }
+            }
+            return messages;
+        } catch (Exception e) {
+            log.warn("Redis conversation history unavailable, using empty history for userId={}: {}", userId, e.getMessage());
             return List.of();
         }
-        refreshTtl(redisKey);
-        List<ConversationMessage> messages = new ArrayList<>(raw.size());
-        for (String item : raw) {
-            StoredMessage stored = parse(item);
-            if (stored != null) {
-                messages.add(new ConversationMessage(stored.role(), stored.content()));
-            }
-        }
-        return messages;
     }
 
     @Override

@@ -2,12 +2,13 @@ package com.example.demo.agent.routing.contributor;
 
 import com.example.demo.service.reply.ReplySender;
 import com.example.demo.agent.memory.ContextMemory;
-import com.example.demo.agent.memory.PendingImage;
+import com.example.demo.agent.memory.pending.PendingImage;
 import com.example.demo.agent.routing.RouteContext;
 import com.example.demo.agent.routing.RouteDecision;
 import com.example.demo.agent.routing.SkillStepCard;
 import com.example.demo.agent.skill.culture.CultureCapabilityExecutor;
 import com.example.demo.agent.skill.culture.CultureTaskStore;
+import com.example.demo.agent.CapabilityPrefsStore;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
@@ -27,6 +28,7 @@ public class CultureRouteContributor implements SkillRouteContributor {
     private final CultureTaskStore cultureTaskStore;
     private final CultureCapabilityExecutor cultureCapabilityExecutor;
     private final ContextMemory contextMemory;
+    private final CapabilityPrefsStore capabilityPrefsStore;
     private final boolean capabilityPath;
 
     /**
@@ -39,10 +41,12 @@ public class CultureRouteContributor implements SkillRouteContributor {
             CultureTaskStore cultureTaskStore,
             CultureCapabilityExecutor cultureCapabilityExecutor,
             ContextMemory contextMemory,
+            CapabilityPrefsStore capabilityPrefsStore,
             @Value("${agent.culture.capability-path:true}") boolean capabilityPath) {
         this.cultureTaskStore = cultureTaskStore;
         this.cultureCapabilityExecutor = cultureCapabilityExecutor;
         this.contextMemory = contextMemory;
+        this.capabilityPrefsStore = capabilityPrefsStore;
         this.capabilityPath = capabilityPath;
     }
 
@@ -120,6 +124,10 @@ public class CultureRouteContributor implements SkillRouteContributor {
             throws IOException {
         if (!capabilityPath) {
             return false;
+        }
+        if (capabilityPrefsStore.getDisabledSkills(userId).contains("culture")) {
+            sender.sendText(userId, "\u975e\u9057\u76f8\u5173\u80fd\u529b\u672a\u5f00\u542f\uff0c\u8bf7\u5728\u80fd\u529b\u603b\u89c8\u4e2d\u5f00\u542f\u540e\u4f7f\u7528\u3002");
+            return true;
         }
         return switch (decision.route()) {
             case CULTURE, CONTINUE_CULTURE -> {

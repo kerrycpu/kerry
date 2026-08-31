@@ -11,11 +11,11 @@ import com.example.demo.agent.skill.SkillExecutor;
 import com.example.demo.agent.skill.didi.DidiIntent;
 import com.example.demo.agent.skill.didi.DidiRideSession;
 import com.example.demo.agent.skill.didi.DidiRideSessionStore;
-import com.example.demo.agent.skill.didi.DidiSkillExecutor;
+import com.example.demo.agent.skill.didi.DidiWorkflowGraph;
 import com.example.demo.agent.skill.mcdonalds.McDonaldsIntent;
 import com.example.demo.agent.skill.mcdonalds.McDonaldsSession;
 import com.example.demo.agent.skill.mcdonalds.McDonaldsSessionStore;
-import com.example.demo.agent.skill.mcdonalds.McDonaldsSkillExecutor;
+import com.example.demo.agent.skill.mcdonalds.McDonaldsWorkflowGraph;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.ObjectMapper;
@@ -50,14 +50,12 @@ class DualSkillContinueTest {
         SkillExecutor skillExecutor = mock(SkillExecutor.class);
         when(skillExecutor.getPendingSnapshot(anyString())).thenReturn(Optional.empty());
         ContextMemory contextMemory = new ContextMemory(clock, java.time.Duration.ofHours(2), 1000);
-        DidiSkillExecutor didiSkillExecutor = mock(DidiSkillExecutor.class);
-        McDonaldsSkillExecutor mcdSkillExecutor = mock(McDonaldsSkillExecutor.class);
         McDonaldsUserBindingStore mcdBindingStore = mock(McDonaldsUserBindingStore.class);
 
         McDonaldsRouteContributor mcd = new McDonaldsRouteContributor(
-                mcdSessionStore, mcdSkillExecutor, mcdBindingStore, contextMemory);
+                mcdSessionStore, mock(McDonaldsWorkflowGraph.class), mcdBindingStore, contextMemory);
         DidiRouteContributor didi = new DidiRouteContributor(
-                didiSessionStore, didiSkillExecutor, contextMemory);
+                didiSessionStore, mock(DidiWorkflowGraph.class), contextMemory);
         TravelRouteContributor travel = new TravelRouteContributor(
                 skillExecutor,
                 mock(com.example.demo.agent.skill.travel.TravelTaskStore.class),

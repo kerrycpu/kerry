@@ -1,5 +1,10 @@
 package com.example.demo.agent.memory;
 
+import com.example.demo.agent.llm.SummaryService;
+import com.example.demo.agent.memory.conversation.ConversationRepository;
+import com.example.demo.agent.memory.longterm.EmbeddingService;
+import com.example.demo.agent.memory.longterm.LongTermMemoryRepository;
+import com.example.demo.agent.memory.rag.KnowledgeBaseService;
 import org.junit.jupiter.api.Test;
 
 import java.time.Clock;
@@ -12,6 +17,8 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 
 /**
  * MemoryService 对话短期记忆测试。
@@ -110,6 +117,30 @@ class MemoryServiceTest {
 
         String context = memory.buildLongTermContext("user", "推荐餐厅");
         assertEquals("用户偏好：喜欢日本料理", context);
+    }
+
+    @Test
+    void ingestTextsDelegatesToKnowledgeBaseService() {
+        KnowledgeBaseService knowledgeBaseService = mock(KnowledgeBaseService.class);
+        MemoryService memory = new MemoryService(
+                new MutableClock(),
+                Duration.ofHours(1),
+                100,
+                10,
+                10,
+                mock(ConversationRepository.class),
+                mock(LongTermMemoryRepository.class),
+                EmbeddingService.forTests(64),
+                mock(SummaryService.class),
+                null,
+                knowledgeBaseService,
+                5,
+                20,
+                true);
+
+        memory.ingestTexts("doc-id", "doc-name", java.util.List.of("text"), null);
+
+        verify(knowledgeBaseService).ingestTexts("doc-id", "doc-name", java.util.List.of("text"), null);
     }
 
     private MemoryService memory(Duration ttl, int maxUsers) {

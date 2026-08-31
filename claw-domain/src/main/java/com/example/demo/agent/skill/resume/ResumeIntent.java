@@ -28,7 +28,8 @@ public final class ResumeIntent {
             return false;
         }
         return message.contains("生成") || message.contains("做") || message.contains("优化")
-                || message.contains("压缩") || message.contains("一页") || message.contains("压成");
+                || message.contains("压缩") || message.contains("一页") || message.contains("压成")
+                || message.contains("改") || message.contains("分段") || message.contains("排版");
     }
 
     /**
@@ -61,5 +62,70 @@ public final class ResumeIntent {
             sections++;
         }
         return sections >= 2;
+    }
+
+    /**
+     * 是否像对上一版简历的修订（不必再发文件或粘贴全文；指令可较长）。
+     *
+     * @param message 用户消息；可为 null
+     * @return 点名栏目或排版并要求修改时 true
+     */
+    public static boolean looksLikeResumeRevision(String message) {
+        if (message == null || message.isBlank() || looksLikePastedResume(message)) {
+            return false;
+        }
+        boolean mentionsPart = message.contains("专业技能") || message.contains("教育")
+                || message.contains("证书") || message.contains("排版") || message.contains("分段")
+                || message.contains("实习") || message.contains("项目") || message.contains("自我评价")
+                || message.contains("简历") || message.contains("语言") || message.contains("技术栈")
+                || message.contains("头像") || message.contains("证件照");
+        boolean wantsChange = message.contains("改") || message.contains("分段") || message.contains("删")
+                || message.contains("加") || message.contains("换") || message.contains("优化")
+                || message.contains("压缩") || message.contains("排") || message.contains("不要")
+                || message.contains("重复") || message.contains("拆") || message.contains("区分")
+                || message.contains("贴");
+        return mentionsPart && wantsChange;
+    }
+
+    /**
+     * 是否像给已有简历贴证件照（桌面合成 prompt、微信纯图、或口头说头像）。
+     *
+     * @param message 用户消息；可为 null
+     * @return 本轮应按发图贴头像处理时 true
+     */
+    public static boolean looksLikeResumePhotoMessage(String message) {
+        if (message == null || message.isBlank()) {
+            return false;
+        }
+        if ("[图片消息]".equals(message.trim())) {
+            return true;
+        }
+        if (message.contains("用户发送了一张图片")) {
+            return true;
+        }
+        return message.contains("头像") || message.contains("证件照")
+                || message.contains("大头") || message.contains("一寸")
+                || message.contains("两寸") || message.contains("简历照片");
+    }
+
+    /**
+     * 除贴图外是否还要改文字结构（技能分段、重新生成等）。纯发图则 false。
+     *
+     * @param message 用户消息；可为 null
+     * @return 需要 LLM 重抽结构时 true
+     */
+    public static boolean needsContentRewrite(String message) {
+        if (looksLikePastedResume(message) || looksLikeResumeRequest(message)) {
+            return true;
+        }
+        if (!looksLikeResumeRevision(message)) {
+            return false;
+        }
+        boolean onlyPhoto = looksLikeResumePhotoMessage(message)
+                && !message.contains("专业技能") && !message.contains("教育")
+                && !message.contains("实习") && !message.contains("项目")
+                && !message.contains("分段") && !message.contains("语言")
+                && !message.contains("技术栈") && !message.contains("自我评价");
+        return !onlyPhoto;
     }
 }

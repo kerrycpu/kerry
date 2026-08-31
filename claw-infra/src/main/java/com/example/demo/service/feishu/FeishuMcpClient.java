@@ -4,6 +4,7 @@ import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.mcp.client.DefaultMcpClient;
 import dev.langchain4j.mcp.client.McpClient;
 import dev.langchain4j.mcp.client.transport.stdio.StdioMcpTransport;
+import dev.langchain4j.service.tool.ToolExecutionResult;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -136,8 +137,9 @@ public class FeishuMcpClient {
         }
         long t0 = System.nanoTime();
         try {
-            String r = mcpClient.executeTool(
+            ToolExecutionResult executed = mcpClient.executeTool(
                     ToolExecutionRequest.builder().name(toolName).arguments(args).build());
+            String r = executed.resultText();
             log.info("LATENCY stage=feishu_mcp ms={} tool={}", (System.nanoTime() - t0) / 1_000_000, toolName);
             return r;
         } catch (Exception e) {

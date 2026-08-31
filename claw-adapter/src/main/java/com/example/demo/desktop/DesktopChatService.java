@@ -5,7 +5,7 @@ import com.example.demo.agent.DesktopStreamingReplySender;
 import com.example.demo.agent.handler.support.FileFlowService;
 import com.example.demo.agent.handler.support.ImageFlowService;
 import com.example.demo.agent.memory.ContextMemory;
-import com.example.demo.agent.memory.VoiceReplyOptions;
+import com.example.demo.agent.memory.pending.VoiceReplyOptions;
 import com.example.demo.service.file.SupportedFileTypes;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
@@ -19,6 +19,7 @@ import java.io.UncheckedIOException;
 import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.function.Consumer;
 
@@ -26,8 +27,8 @@ import java.util.function.Consumer;
  * 桌面端聊天编排：校验请求、写 NDJSON 状态、调用 {@link AgentDispatcher}。
  *
  * <p>须携带有效 {@code desktopToken}；解析为微信 {@code wechatUserId} 后作为 Agent 用户主键，
- * 与微信侧共享记忆。图片消息在桌面端单轮完成：视觉模型先出描述，与用户文字合成一个 prompt 进 LLM，
- * 不复用微信「暂存图片等下一句」的两段式流程。</p>
+ * 与微信侧共享记忆。图片与文件可同轮发送：先暂存文件并缓存证件照 bytes，视觉描述与文件说明合成一个 prompt。
+ * 桌面端图文/文件单轮完成，不复用微信「暂存图片等下一句」的两段式流程。</p>
  */
 @Slf4j
 @Service
@@ -45,6 +46,13 @@ public class DesktopChatService {
     /** 纯文件（无文字）时的默认指令。 */
     private static final String DEFAULT_FILE_QUESTION = "请总结这个文件的内容";
 
+    /** PDF 与照片同发且用户未写文字时：按一页简历 + 证件照处理。 */
+    static final String DEFAULT_RESUME_PDF_AND_PHOTO_QUESTION =
+            "请根据这份文件生成一页简历，并把照片作为证件照贴到右上角";
+
+    /** 非 PDF 文件与照片同发时的默认指令。 */
+    private static final String DEFAULT_FILE_AND_IMAGE_QUESTION = "请结合这份文件和这张图片回答";
+
     /** 未绑定或 token 无效时的统一提示。 */
     private static final String AUTH_REQUIRED_MESSAGE = "请先扫码绑定微信";
 
@@ -53,6 +61,13 @@ public class DesktopChatService {
     private final ImageFlowService imageFlowService;
     private final FileFlowService fileFlowService;
     private final DesktopBindService desktopBindService;
+    private final DesktopOutboundFileStore outboundFileStore;
+
+    /** 最近对话结果缓存（sessionId → 完整回复），供前端断连后回取。 */
+    private final java.util.concurrent.ConcurrentHashMap<String, CachedReply> latestReplies =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    public record CachedReply(String reply, String thinking) {}
 
     /**
      * 处理一轮流式聊天并写入 NDJSON。
@@ -134,17 +149,27 @@ public class DesktopChatService {
                 return;
             }
         }
+        log.info("桌面聊天附件 userId={} hasImage={} imageBytes={} hasFile={} fileName={}",
+                wechatUserId.orElse(""),
+                imageBytes != null, imageBytes == null ? 0 : imageBytes.length,
+                fileBytes != null, request.hasFile() ? request.fileName() : "");
         writeLine(writer, DesktopNdjson.status("accepted"));
         String userId = wechatUserId.get();
-        com.example.demo.agent.memory.SessionContext.setSessionId(request.sessionId());
-        var sender = new DesktopStreamingReplySender(lineWriter, DELTA_CHUNK_SIZE);
+        String sessionId = request.sessionId();
+        com.example.demo.agent.memory.session.SessionContext.setSessionId(sessionId);
+        var sender = new DesktopStreamingReplySender(lineWriter, DELTA_CHUNK_SIZE, outboundFileStore);
         try {
             if (request.voiceOrigin()) {
                 contextMemory.setVoiceReplyOptions(userId, VoiceReplyOptions.voiceInput());
             }
-            writeLine(writer, DesktopNdjson.status("thinking"));
+            if (!sender.isDisconnected()) {
+                writeLine(writer, DesktopNdjson.status("thinking"));
+            }
             String text = textBlank ? null : request.message().trim();
-            if (imageBytes != null) {
+            if (imageBytes != null && fileBytes != null) {
+                dispatchWithImageAndFile(userId, text, request.fileName().trim(), fileBytes,
+                        imageBytes, sender, writer);
+            } else if (imageBytes != null) {
                 dispatchWithImage(userId, text, imageBytes, sender, writer);
             } else if (fileBytes != null) {
                 dispatchWithFile(userId, text, request.fileName().trim(), fileBytes, sender, writer);
@@ -153,11 +178,15 @@ public class DesktopChatService {
             }
             sender.finish();
         } catch (Exception e) {
-            log.error("桌面聊天失败 userId={}: {}", userId, e.getMessage(), e);
-            writeLine(writer, DesktopNdjson.error(
-                    e.getMessage() != null ? e.getMessage() : "处理失败"));
+            if (!sender.isDisconnected()) {
+                log.error("桌面聊天失败 userId={}: {}", userId, e.getMessage(), e);
+            }
         } finally {
-            com.example.demo.agent.memory.SessionContext.clear();
+            String reply = sender.getFullText();
+            if (reply != null && !reply.isBlank()) {
+                latestReplies.put(sessionId, new CachedReply(reply, sender.getThinkingText()));
+            }
+            com.example.demo.agent.memory.session.SessionContext.clear();
         }
     }
 
@@ -194,6 +223,58 @@ public class DesktopChatService {
     }
 
     /**
+     * 文件+图片同轮：暂存文件、缓存原图，合成一份 prompt 只派发一次。
+     *
+     * @param userId     用户 ID
+     * @param text       用户文字；空则按附件类型选默认指令
+     * @param fileName   文件名
+     * @param fileBytes  文件二进制
+     * @param imageBytes 图片二进制
+     * @param sender     回复出口
+     * @param writer     NDJSON 写出器
+     * @throws Exception 视觉分析或派发失败时抛出
+     */
+    private void dispatchWithImageAndFile(String userId, String text, String fileName, byte[] fileBytes,
+                                          byte[] imageBytes, DesktopStreamingReplySender sender,
+                                          Writer writer) throws Exception {
+        contextMemory.savePendingFile(userId, fileBytes, fileName);
+        writeLine(writer, DesktopNdjson.status("正在分析图片…"));
+        imageFlowService.cacheLastImageBytes(userId, imageBytes);
+        String visualDesc = imageFlowService.analyzeImage(imageBytes);
+        String question = (text == null || text.isBlank())
+                ? defaultQuestionForFileAndImage(fileName) : text;
+        String filePrompt = fileFlowService.buildFilePrompt(fileName, question);
+        String imagePrompt = imageFlowService.buildCombinedPrompt(visualDesc, question);
+        agentDispatcher.dispatchText(userId, filePrompt + "\n\n" + imagePrompt, sender);
+    }
+
+    /**
+     * PDF+照片默认走一页简历；其他类型只要求结合文件与图片回答。
+     *
+     * @param fileName 上传文件名
+     * @return 默认用户指令
+     */
+    static String defaultQuestionForFileAndImage(String fileName) {
+        if (isPdfFileName(fileName)) {
+            return DEFAULT_RESUME_PDF_AND_PHOTO_QUESTION;
+        }
+        return DEFAULT_FILE_AND_IMAGE_QUESTION;
+    }
+
+    /**
+     * 是否为 PDF（按后缀，忽略大小写）。
+     *
+     * @param fileName 文件名；可为 null
+     * @return 以 {@code .pdf} 结尾时 true
+     */
+    static boolean isPdfFileName(String fileName) {
+        if (fileName == null || fileName.isBlank()) {
+            return false;
+        }
+        return fileName.trim().toLowerCase(Locale.ROOT).endsWith(".pdf");
+    }
+
+    /**
      * 图片单轮处理：视觉模型出描述后与用户文字合成 prompt，再走文字派发。
      *
      * @param userId     用户 ID（微信 wechatUserId）
@@ -211,6 +292,22 @@ public class DesktopChatService {
         String question = (text == null || text.isBlank()) ? DEFAULT_IMAGE_QUESTION : text;
         agentDispatcher.dispatchText(userId,
                 imageFlowService.buildCombinedPrompt(visualDesc, question), sender);
+    }
+
+    /**
+     * 取回指定会话最近一条完整回复（供前端断连后补全）。
+     *
+     * @param sessionId 会话 ID
+     * @return 完整回复文字与思考过程；无缓存时返回 empty
+     */
+    public Optional<CachedReply> getLatestReply(String sessionId) {
+        CachedReply cached = latestReplies.get(sessionId);
+        if (cached == null || cached.reply() == null || cached.reply().isBlank()) {
+            return Optional.empty();
+        }
+        // 取后即删，避免过期数据堆积
+        latestReplies.remove(sessionId);
+        return Optional.of(cached);
     }
 
     private static void writeLine(Writer writer, DesktopNdjson event) throws IOException {

@@ -1,5 +1,6 @@
 package com.example.demo.agent.tool;
 
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -51,6 +52,22 @@ public interface Tool {
      */
     default boolean supports(String userId, String userMessage) {
         return supports(userMessage);
+    }
+
+    /**
+     * 首次成功后即禁用自身（同一会话内禁止重复调用）。
+     * 适用场景：drawio create 成功后不再让 LLM 再次调用 drawio。
+     */
+    default boolean disableAfterFirstSuccess() {
+        return false;
+    }
+
+    /**
+     * 本工具成功后需要屏蔽的其他工具名列表。
+     * 适用场景：kaiqiu 成功后屏蔽 web_search（避免 LLM 重复搜）。
+     */
+    default List<String> blocksOtherToolsOnSuccess() {
+        return List.of();
     }
 
 }

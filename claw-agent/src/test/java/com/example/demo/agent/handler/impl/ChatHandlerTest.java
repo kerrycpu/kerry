@@ -3,6 +3,7 @@ package com.example.demo.agent.handler.impl;
 
 
 import com.example.demo.agent.AgentContext;
+import com.example.demo.agent.CapabilityPrefsStore;
 
 import com.example.demo.agent.handler.support.FileFlowService;
 import com.example.demo.agent.handler.support.ImageFlowService;
@@ -14,12 +15,15 @@ import com.example.demo.agent.llm.LlmClient.LlmResponse;
 import com.example.demo.agent.llm.LlmService;
 import com.example.demo.agent.llm.LlmService.ChatResult;
 import com.example.demo.agent.memory.ContextMemory;
+import com.example.demo.agent.memory.pending.DeferredReply;
 import com.example.demo.agent.memory.MemoryService;
+import com.example.demo.agent.memory.pending.VoiceReplyOptions;
 import com.example.demo.agent.trace.AgentTraceRecorder;
 import com.github.wechat.ilink.sdk.ILinkClient;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
 
 import org.springframework.scheduling.TaskScheduler;
 
@@ -34,12 +38,16 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 
 import java.util.Optional;
+import java.util.Set;
+import java.util.List;
 
 import java.util.concurrent.ScheduledFuture;
 
 
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import static org.mockito.ArgumentMatchers.*;
 
@@ -70,6 +78,7 @@ class ChatHandlerTest {
     private ReplyService replyService;
 
     private TaskScheduler taskScheduler;
+    private CapabilityPrefsStore capabilityPrefsStore;
 
     private ChatHandler handler;
 
@@ -88,6 +97,8 @@ class ChatHandlerTest {
         replyService = mock(ReplyService.class);
 
         taskScheduler = mock(TaskScheduler.class);
+        capabilityPrefsStore = mock(CapabilityPrefsStore.class);
+        when(capabilityPrefsStore.getDisabledTools(anyString())).thenReturn(Set.of());
 
         when(taskScheduler.schedule(any(Runnable.class), any(Instant.class)))
 
@@ -106,7 +117,7 @@ class ChatHandlerTest {
                 taskScheduler, clock, Duration.ofSeconds(15));
         handler = new ChatHandler(llmService, memoryService, contextMemory, replyService,
                 imageFlowService, fileFlowService, mock(AgentTraceRecorder.class), 10_485_760, null,
-                Runnable::run);
+                Runnable::run, capabilityPrefsStore);
 
     }
 
@@ -129,6 +140,17 @@ class ChatHandlerTest {
 
     }
 
+    @Test
+    void closedDrawioDiagramRequestReturnsNotEnabledWithoutCallingLlm() throws Exception {
+        when(capabilityPrefsStore.getDisabledTools("user")).thenReturn(Set.of("drawio"));
+
+        handler.handle(textContext("user", "帮我画一个用户登录流程图"));
+
+        verify(client).sendText(eq("user"), contains("Draw.io"));
+        verify(client).sendText(eq("user"), contains("未开启"));
+        verifyNoInteractions(llmService);
+    }
+
 
 
     @Test
@@ -140,7 +162,7 @@ class ChatHandlerTest {
 
         contextMemory.setVoiceReplyOptions("user",
 
-                com.example.demo.agent.memory.VoiceReplyOptions.enabled(Optional.empty()));
+                com.example.demo.agent.memory.pending.VoiceReplyOptions.enabled(Optional.empty()));
 
 
 
@@ -153,6 +175,40 @@ class ChatHandlerTest {
     }
 
 
+
+    @Test
+    void asyncOutbound_defersReplyAndPreservesVoicePreference() throws Exception {
+
+        when(llmService.chat(eq("user"), eq("draw"), eq("draw"), any(), any()))
+                .thenReturn(ChatResult.success("image generated"));
+        contextMemory.markOutboundInFlight("user");
+        contextMemory.setVoiceReplyOptions("user", VoiceReplyOptions.enabled(Optional.empty()));
+
+        handler.handle(textContext("user", "draw"));
+
+        DeferredReply deferred = contextMemory.takeDeferredReply("user");
+        assertNotNull(deferred);
+        assertEquals("image generated", deferred.text());
+        assertTrue(deferred.preferVoice());
+        assertEquals(Optional.empty(), deferred.voiceOverride());
+        verify(replyService, never()).replyPreferringVoice(
+                anyString(), any(ReplySender.class), anyString(), anyBoolean(), any());
+
+    }
+
+    @Test
+    void synchronousOutboundImage_isSentBeforeReplyText() throws Exception {
+        when(llmService.chat(eq("user"), eq("draw"), eq("draw"), any(), any()))
+                .thenReturn(ChatResult.success("image generated"));
+        contextMemory.saveOutboundImages("user", List.of(new byte[]{1, 2, 3}));
+
+        handler.handle(textContext("user", "draw"));
+
+        InOrder order = inOrder(client, replyService);
+        order.verify(client).sendImage(eq("user"), any(byte[].class), eq("generated.png"), eq(""));
+        order.verify(replyService).replyPreferringVoice(
+                eq("user"), any(ReplySender.class), eq("image generated"), eq(false), eq(Optional.empty()));
+    }
 
     @Test
 
@@ -274,5 +330,3 @@ class ChatHandlerTest {
     }
 
 }
-
-

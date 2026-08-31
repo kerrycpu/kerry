@@ -19,6 +19,27 @@
       background: #ffffff;
     }
     p { margin: 0; }
+    .header {
+      display: table;
+      width: 100%;
+      margin: 0 0 6pt 0;
+    }
+    .header-main {
+      display: table-cell;
+      vertical-align: top;
+      padding-right: 8pt;
+    }
+    .photo {
+      display: table-cell;
+      width: 82pt;
+      vertical-align: top;
+      text-align: right;
+    }
+    .photo img {
+      width: 76pt;
+      height: 102pt;
+      border: 0.4pt solid #d0d0d0;
+    }
     .name {
       margin: 0 0 4pt 0;
       font-size: 1.85em;
@@ -125,13 +146,32 @@
       font-weight: 700;
       color: #222222;
     }
+    .project-stack {
+      margin: 1pt 0 2pt 0;
+      font-size: 0.88em;
+      color: #2d6dbe;
+      font-weight: 700;
+      letter-spacing: 0.01em;
+    }
+    .project-intro {
+      margin: 0 0 3pt 0;
+      font-size: 0.9em;
+      color: #555555;
+      text-align: justify;
+      line-height: 1.28;
+    }
   </style>
 </head>
 <body class="{{COMPACT_CLASS}}">
-  <div class="name">{{NAME}}</div>
-  <p class="contact">{{CONTACT}}</p>
-  {{TAGLINE_BLOCK}}
-  {{PROFILE_BLOCK}}
+  <div class="header">
+    <div class="header-main">
+      <div class="name">{{NAME}}</div>
+      <p class="contact">{{CONTACT}}</p>
+      {{TAGLINE_BLOCK}}
+      {{PROFILE_BLOCK}}
+    </div>
+    {{PHOTO_BLOCK}}
+  </div>
 
   {{EDUCATION_SECTION}}
   {{SKILLS_SECTION}}

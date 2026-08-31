@@ -39,5 +39,18 @@ class ResumeIntentTest {
     void looksLikePastedResume_shortCaptionIsNotBody() {
         assertFalse(ResumeIntent.looksLikePastedResume("帮我压成一页简历"));
         assertTrue(ResumeIntent.looksLikeResumeRequest("帮我压成一页简历"));
+        assertTrue(ResumeIntent.looksLikeResumeRequest("改一下简历"));
+        assertTrue(ResumeIntent.looksLikeResumeRevision("把专业技能分段"));
+        assertTrue(ResumeIntent.looksLikeResumeRevision(
+                "专业技能里面的语言还没删掉，还有技术栈不要和后面的内容作为同一样式，"
+                        + "要有区分。".repeat(40)));
+        assertTrue(ResumeIntent.looksLikeResumePhotoMessage("[图片消息]"));
+        assertTrue(ResumeIntent.looksLikeResumePhotoMessage("用户发送了一张图片，视觉描述：证件照"));
+        assertTrue(ResumeIntent.looksLikeResumePhotoMessage("帮我把头像贴上去"));
+        assertFalse(ResumeIntent.looksLikeResumePhotoMessage("今天天气怎么样"));
+        assertFalse(ResumeIntent.needsContentRewrite("用户发送了一张图片，视觉描述：证件照"));
+        assertTrue(ResumeIntent.needsContentRewrite("把专业技能分段"));
+        assertTrue(ResumeWorkflowExecutor.shouldKeepAsResumePhoto("[图片消息]", true));
+        assertTrue(ResumeWorkflowExecutor.shouldKeepAsResumePhoto("[图片消息]", false));
     }
 }

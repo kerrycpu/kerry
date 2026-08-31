@@ -112,4 +112,18 @@ class RedisConversationRepositoryTest {
         repository.saveSummary("user-a", "此前讨论了天气和火车票");
         assertEquals("此前讨论了天气和火车票", repository.getSummary("user-a"));
     }
+    @Test
+    void loadRecent_redisFailureFallsBackToEmptyHistory() {
+        StringRedisTemplate redis = mock(StringRedisTemplate.class);
+        @SuppressWarnings("unchecked")
+        ListOperations<String, String> listOps = mock(ListOperations.class);
+        when(redis.opsForList()).thenReturn(listOps);
+        when(listOps.range(anyString(), anyLong(), anyLong()))
+                .thenThrow(new RuntimeException("redis unavailable"));
+
+        RedisConversationRepository unavailable = new RedisConversationRepository(
+                redis, new ObjectMapper(), Clock.systemUTC(), Duration.ofHours(1), 10, false);
+
+        assertTrue(unavailable.loadRecent("user", 5).isEmpty());
+    }
 }

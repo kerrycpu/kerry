@@ -99,7 +99,12 @@ public class ResumeContentExtractor {
                 - 每个项目必须带自己的 bullets，即使两段看起来重复也要原样各填一份，禁止只留项目名、要点为空
                 - **不要为了塞进一页而删除要点**：实习/项目原文有几条 bullet 就填几条，可以略缩句子，禁止砍条数
                 - 实习放入 internships；原文栏目叫「工作经历」则放入 experience；同一段经历不要两处各写一遍
-                - 用户指令若是短修改（如「再压缩」「删掉奖项」）则只改指定处；若用户粘贴了完整简历正文，以粘贴正文为准，禁止沿用旧文件或上一份成品
+                - skills 必须按分类各成一条（如「熟练掌握 Java…」「熟悉 Spring Boot…」），每条单独一项；「Java：」可选，禁止用顿号把多类拼成一段；禁止写「语言」条，语言只填 languages
+                - 用户要求删除专业技能里的语言时：languages 必须为 []，skills 里禁止再出现语言
+                - education.bullets 只放核心课程、GPA、在校奖学金；禁止写专业技能、证书、语言（证书只填 certificates，技能只填 skills）
+                - 每个项目填写 techStack（一行，用 / 分隔）、summary（一两句简介）、bullets（只放成果要点）。禁止把技术栈或简介再写成 bullet
+                - 用户指令若是短修改（如「再压缩」「专业技能分段」「不要重复」「删掉语言」）：若原文已是上一版 JSON，必须以该 JSON 为底稿只改指定处，禁止把技能再抄进教育栏
+                - 用户指令若是短修改且原文不是 JSON：只改指定处；若用户粘贴了完整简历正文，以粘贴正文为准，禁止沿用旧文件或上一份成品
                 - 所有标量字段必须是 JSON 字符串（电话不要写成数字）
                 - 禁止输出思考过程或 Markdown
 
@@ -115,7 +120,7 @@ public class ResumeContentExtractor {
                   "education": [{"school":"","degree":"","major":"","college":"","city":"","time":"","bullets":[""]}],
                   "internships": [{"company":"","title":"","department":"","location":"","time":"","bullets":[""]}],
                   "experience": [{"company":"","title":"","department":"","location":"","time":"","bullets":[""]}],
-                  "projects": [{"name":"","time":"","bullets":[""]}],
+                  "projects": [{"name":"","time":"","techStack":"","summary":"","bullets":[""]}],
                   "skills": [""],
                   "certificates": [""],
                   "languages": [""],

@@ -1,5 +1,6 @@
 package com.example.demo.agent.memory;
 
+import com.example.demo.agent.memory.conversation.ConversationStore;
 import com.example.demo.agent.memory.redis.RedisConversationRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;

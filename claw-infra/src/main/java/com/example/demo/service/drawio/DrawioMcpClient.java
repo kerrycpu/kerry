@@ -4,6 +4,7 @@ import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.mcp.client.DefaultMcpClient;
 import dev.langchain4j.mcp.client.McpClient;
 import dev.langchain4j.mcp.client.transport.stdio.StdioMcpTransport;
+import dev.langchain4j.service.tool.ToolExecutionResult;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -61,17 +62,30 @@ public class DrawioMcpClient {
         }
     }
 
+    /**
+     * MCP 是否启用。
+     *
+     * @return true 表示配置开启
+     */
     public boolean isEnabled() {
         return enabled;
     }
 
+    /**
+     * 调用 Draw.io MCP 工具。
+     *
+     * @param toolName MCP 工具名
+     * @param args     JSON 参数字符串
+     * @return 工具结果或错误提示
+     */
     public String callTool(String toolName, String args) {
         ensureStarted();
         if (mcpClient == null) return "错误：Draw.io MCP 未启动";
         long t0 = System.nanoTime();
         try {
-            String r = mcpClient.executeTool(
+            ToolExecutionResult executed = mcpClient.executeTool(
                     ToolExecutionRequest.builder().name(toolName).arguments(args).build());
+            String r = executed.resultText();
             log.info("LATENCY stage=drawio_mcp ms={} tool={}",
                     (System.nanoTime() - t0) / 1_000_000, toolName);
             return r;

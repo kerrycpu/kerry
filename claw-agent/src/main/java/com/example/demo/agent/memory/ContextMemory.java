@@ -1,6 +1,29 @@
 package com.example.demo.agent.memory;
 
 import com.github.wechat.ilink.sdk.ILinkClient;
+import com.example.demo.agent.memory.pending.DeferredReply;
+import com.example.demo.agent.memory.pending.DeferredReplyStore;
+import com.example.demo.agent.memory.pending.OutboundFileStore;
+import com.example.demo.agent.memory.pending.OutboundImageStore;
+import com.example.demo.agent.memory.pending.PendingFileStore;
+import com.example.demo.agent.memory.pending.PendingResumeDraftStore;
+import com.example.demo.agent.memory.pending.PendingResumePhotoStore;
+import com.example.demo.agent.memory.pending.PendingImage;
+import com.example.demo.agent.memory.pending.PendingImageStore;
+import com.example.demo.agent.memory.pending.PendingOutboundFile;
+import com.example.demo.agent.memory.pending.PendingVoiceData;
+import com.example.demo.agent.memory.pending.PendingVoiceStore;
+import com.example.demo.agent.memory.pending.ReplyClientStore;
+import com.example.demo.agent.memory.pending.VoiceReplyOptions;
+import com.example.demo.agent.memory.pending.VoiceReplyOptionsStore;
+import com.example.demo.agent.memory.workflow.DidiOrderRecord;
+import com.example.demo.agent.memory.workflow.DidiOrderStore;
+import com.example.demo.agent.memory.workflow.McDonaldsOrderRecord;
+import com.example.demo.agent.memory.workflow.McDonaldsOrderStore;
+import com.example.demo.agent.memory.workflow.PendingDidiLocation;
+import com.example.demo.agent.memory.workflow.PendingDidiLocationStore;
+import com.example.demo.agent.memory.workflow.PendingDidiRide;
+import com.example.demo.agent.memory.workflow.PendingDidiRideStore;
 import com.example.demo.service.speech.voice.VoiceProfile;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -9,11 +32,11 @@ import org.springframework.stereotype.Component;
 
 import java.time.Clock;
 import java.time.Duration;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 会话与媒体暂存门面：委托给各专用 Store，对外 API 保持不变。
@@ -24,6 +47,8 @@ import java.util.concurrent.ConcurrentHashMap;
  *   <li>{@link PendingImageStore} — 纯图视觉描述暂存</li>
  *   <li>{@link PendingVoiceStore} — 语音字节暂存（供 ASR Tool）</li>
  *   <li>{@link PendingFileStore} — 用户上传文件暂存（供 file_read Tool）</li>
+ *   <li>{@link PendingResumeDraftStore} — 上一版一页简历 JSON 草稿</li>
+ *   <li>{@link PendingResumePhotoStore} — 简历右上角证件照</li>
  *   <li>{@link VoiceReplyOptionsStore} — TTS 回复标记</li>
  *   <li>{@link OutboundImageStore} — 待发送图片字节 fallback 暂存</li>
  *   <li>{@link OutboundFileStore} — file_write 待发送文件暂存</li>
@@ -37,6 +62,8 @@ public class ContextMemory {
     private final PendingImageStore pendingImages;
     private final PendingVoiceStore pendingVoice;
     private final PendingFileStore pendingFiles;
+    private final PendingResumeDraftStore resumeDrafts;
+    private final PendingResumePhotoStore resumePhotos;
     private final VoiceReplyOptionsStore voiceReplyOptions;
     private final OutboundImageStore outboundImages;
     private final OutboundFileStore outboundFiles;
@@ -46,7 +73,7 @@ public class ContextMemory {
     private final PendingDidiLocationStore pendingDidiLocations;
     private final DidiOrderStore didiOrders;
     private final McDonaldsOrderStore mcdOrders;
-    private final Set<String> outboundInFlight = ConcurrentHashMap.newKeySet();
+    private final Map<String, Integer> outboundInFlight = new HashMap<>();
 
     /**
      * 构造会话内存门面并初始化各 Store。
@@ -63,11 +90,13 @@ public class ContextMemory {
         this.pendingImages = new PendingImageStore(clock, memoryTtl);
         this.pendingVoice = new PendingVoiceStore(clock, memoryTtl);
         this.pendingFiles = new PendingFileStore(clock, memoryTtl);
+        this.resumeDrafts = new PendingResumeDraftStore(clock, memoryTtl);
+        this.resumePhotos = new PendingResumePhotoStore(clock, memoryTtl);
         this.voiceReplyOptions = new VoiceReplyOptionsStore(clock, memoryTtl);
         this.outboundImages = new OutboundImageStore(clock, memoryTtl);
         this.outboundFiles = new OutboundFileStore(clock, memoryTtl);
         this.replyClients = new ReplyClientStore();
-        this.deferredReplies = new DeferredReplyStore();
+        this.deferredReplies = new DeferredReplyStore(clock, memoryTtl);
         this.pendingDidiRides = new PendingDidiRideStore(clock, memoryTtl);
         this.pendingDidiLocations = new PendingDidiLocationStore(clock, memoryTtl);
         this.didiOrders = new DidiOrderStore(clock, memoryTtl);
@@ -361,6 +390,66 @@ public class ContextMemory {
     }
 
     /**
+     * 保存上一版一页简历 JSON，供后续短指令修订。
+     *
+     * @param userId 用户 ID
+     * @param json   {@code ResumeContent} JSON
+     */
+    public void saveResumeDraft(String userId, String json) {
+        resumeDrafts.save(userId, json);
+    }
+
+    /**
+     * 读取未过期的简历草稿。
+     *
+     * @param userId 用户 ID
+     * @return JSON；无草稿时 empty
+     */
+    public Optional<String> getResumeDraft(String userId) {
+        return resumeDrafts.get(userId);
+    }
+
+    /**
+     * 是否有未过期的简历草稿。
+     *
+     * @param userId 用户 ID
+     * @return 有草稿时 true
+     */
+    public boolean hasResumeDraft(String userId) {
+        return resumeDrafts.has(userId);
+    }
+
+    /**
+     * 保存简历右上角证件照，覆盖旧值。
+     *
+     * @param userId 用户 ID
+     * @param bytes  图片原始字节
+     */
+    public void saveResumePhoto(String userId, byte[] bytes) {
+        resumePhotos.save(userId, bytes);
+    }
+
+    /**
+     * 读取未过期的简历证件照。
+     *
+     * @param userId 用户 ID
+     * @return 图片字节；无头像时 empty
+     */
+    public Optional<byte[]> getResumePhoto(String userId) {
+        return resumePhotos.get(userId);
+    }
+
+    /**
+     * 是否有未过期的简历证件照。
+     *
+     * @param userId 用户 ID
+     * @return 有头像时 true
+     */
+    public boolean hasResumePhoto(String userId) {
+        return resumePhotos.has(userId);
+    }
+
+    /**
      * 绑定本轮消息处理的 iLink 客户端，供异步生图发送使用。
      *
      * @param userId 用户 ID
@@ -416,7 +505,8 @@ public class ContextMemory {
     }
 
     public OutboundFile takeOutboundFile(String userId) {
-        return outboundFiles.take(userId);
+        PendingOutboundFile file = outboundFiles.take(userId);
+        return file == null ? null : new OutboundFile(file.bytes(), file.fileName());
     }
 
     public record OutboundFile(byte[] bytes, String fileName) {}
@@ -426,9 +516,9 @@ public class ContextMemory {
      *
      * @param userId 用户 ID
      */
-    public void markOutboundInFlight(String userId) {
+    public synchronized void markOutboundInFlight(String userId) {
         if (userId != null) {
-            outboundInFlight.add(userId);
+            outboundInFlight.merge(userId, 1, Integer::sum);
         }
     }
 
@@ -437,7 +527,7 @@ public class ContextMemory {
      *
      * @param userId 用户 ID
      */
-    public void clearOutboundInFlight(String userId) {
+    public synchronized void clearOutboundInFlight(String userId) {
         if (userId != null) {
             outboundInFlight.remove(userId);
         }
@@ -447,8 +537,43 @@ public class ContextMemory {
      * @param userId 用户 ID
      * @return 是否有进行中的异步 outbound
      */
-    public boolean isOutboundInFlight(String userId) {
-        return userId != null && outboundInFlight.contains(userId);
+    public synchronized boolean isOutboundInFlight(String userId) {
+        return userId != null && outboundInFlight.containsKey(userId);
+    }
+
+    /**
+     * Atomically defer a reply only while outbound media remains in progress.
+     *
+     * @return {@code true} when the reply was deferred; {@code false} when it
+     * should be sent immediately because outbound delivery has already finished
+     */
+    public synchronized boolean deferReplyIfOutboundInFlight(
+            String userId, String text, boolean preferVoice, Optional<VoiceProfile> voiceOverride) {
+        if (!isOutboundInFlight(userId)) {
+            return false;
+        }
+        deferredReplies.defer(userId, new DeferredReply(text, preferVoice, voiceOverride));
+        return true;
+    }
+
+    /**
+     * Atomically finish one outbound delivery and consume deferred replies when
+     * the user's final outbound task has completed.
+     */
+    public synchronized List<DeferredReply> completeOutboundAndTakeDeferredReplies(String userId) {
+        if (userId == null) {
+            return List.of();
+        }
+        Integer inFlightCount = outboundInFlight.get(userId);
+        if (inFlightCount == null) {
+            return List.of();
+        }
+        if (inFlightCount > 1) {
+            outboundInFlight.put(userId, inFlightCount - 1);
+            return List.of();
+        }
+        outboundInFlight.remove(userId);
+        return deferredReplies.takeAll(userId);
     }
 
     /**
@@ -459,7 +584,7 @@ public class ContextMemory {
      * @param preferVoice   是否优先 TTS
      * @param voiceOverride 临时音色
      */
-    public void deferReply(String userId, String text, boolean preferVoice,
+    public synchronized void deferReply(String userId, String text, boolean preferVoice,
                            Optional<VoiceProfile> voiceOverride) {
         deferredReplies.defer(userId, new DeferredReply(text, preferVoice, voiceOverride));
     }
@@ -470,7 +595,7 @@ public class ContextMemory {
      * @param userId 用户 ID
      * @return 暂存回复；无则 null
      */
-    public DeferredReply takeDeferredReply(String userId) {
+    public synchronized DeferredReply takeDeferredReply(String userId) {
         return deferredReplies.take(userId);
     }
 
@@ -482,10 +607,15 @@ public class ContextMemory {
         pendingImages.cleanupExpired();
         pendingVoice.cleanupExpired();
         pendingFiles.cleanupExpired();
+        resumeDrafts.cleanupExpired();
+        resumePhotos.cleanupExpired();
         voiceReplyOptions.cleanupExpired();
         outboundImages.cleanupExpired();
         outboundFiles.cleanupExpired();
         pendingDidiRides.cleanupExpired();
         pendingDidiLocations.cleanupExpired();
+        didiOrders.cleanupExpired();
+        mcdOrders.cleanupExpired();
+        deferredReplies.cleanupExpired();
     }
 }

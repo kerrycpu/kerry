@@ -5,7 +5,7 @@ import com.example.demo.service.reply.ReplySender;
 import com.example.demo.agent.handler.support.FileFlowService;
 import com.example.demo.agent.handler.support.ImageFlowService;
 import com.example.demo.agent.memory.ContextMemory;
-import com.example.demo.agent.memory.VoiceReplyOptions;
+import com.example.demo.agent.memory.pending.VoiceReplyOptions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -38,6 +38,8 @@ class DesktopChatServiceTest {
     private FileFlowService fileFlowService;
     @Mock
     private DesktopBindService desktopBindService;
+    @Mock
+    private DesktopOutboundFileStore outboundFileStore;
 
     @InjectMocks
     private DesktopChatService desktopChatService;
@@ -208,6 +210,49 @@ class DesktopChatServiceTest {
         assertTrue(out.toString(StandardCharsets.UTF_8).contains("暂不支持该格式"));
         verify(agentDispatcher, never()).dispatchText(anyString(), any(), any());
         verify(contextMemory, never()).savePendingFile(anyString(), any(), anyString());
+    }
+
+    @Test
+    void streamChat_imageAndFile_savesBothAndDispatchesOnce() throws Exception {
+        when(imageFlowService.analyzeImage(any())).thenReturn("证件照");
+        when(imageFlowService.buildCombinedPrompt(eq("证件照"), anyString()))
+                .thenReturn("用户发送了一张图片，视觉描述：\n证件照\n\n用户问题：请根据这份文件生成一页简历");
+        when(fileFlowService.buildFilePrompt(eq("柯政简历.pdf"), anyString()))
+                .thenReturn("用户发送了一个文件（柯政简历.pdf）。");
+
+        String img = Base64.getEncoder().encodeToString(new byte[]{1, 2, 3});
+        String pdf = Base64.getEncoder().encodeToString(new byte[]{9, 8, 7});
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        desktopChatService.streamChat(
+                new DesktopChatRequest("s1", "", null, img, "柯政简历.pdf", pdf, TOKEN), out);
+
+        assertFalse(out.toString(StandardCharsets.UTF_8).contains("\"type\":\"error\""));
+        verify(contextMemory).savePendingFile(eq(WECHAT_USER_ID),
+                argThat(b -> b != null && b.length == 3 && b[0] == 9), eq("柯政简历.pdf"));
+        verify(imageFlowService).cacheLastImageBytes(eq(WECHAT_USER_ID),
+                argThat(bytes -> bytes != null && bytes.length == 3 && bytes[0] == 1));
+        verify(agentDispatcher, times(1)).dispatchText(eq(WECHAT_USER_ID),
+                contains("柯政简历.pdf"), any(ReplySender.class));
+        verify(fileFlowService).buildFilePrompt(eq("柯政简历.pdf"),
+                eq(DesktopChatService.DEFAULT_RESUME_PDF_AND_PHOTO_QUESTION));
+    }
+
+    @Test
+    void streamChat_imageAndFileWithText_keepsUserQuestion() throws Exception {
+        when(imageFlowService.analyzeImage(any())).thenReturn("证件照");
+        when(imageFlowService.buildCombinedPrompt("证件照", "帮我做一页简历"))
+                .thenReturn("用户发送了一张图片…用户问题：帮我做一页简历");
+        when(fileFlowService.buildFilePrompt("old.pdf", "帮我做一页简历"))
+                .thenReturn("用户发送了一个文件（old.pdf）。…帮我做一页简历");
+
+        String img = Base64.getEncoder().encodeToString(new byte[]{1});
+        String pdf = Base64.getEncoder().encodeToString(new byte[]{2});
+        desktopChatService.streamChat(
+                new DesktopChatRequest("s1", "帮我做一页简历", null, img, "old.pdf", pdf, TOKEN),
+                new ByteArrayOutputStream());
+
+        verify(fileFlowService).buildFilePrompt("old.pdf", "帮我做一页简历");
+        verify(agentDispatcher, times(1)).dispatchText(anyString(), anyString(), any());
     }
 
     private static DesktopChatRequest req(String sessionId, String message) {

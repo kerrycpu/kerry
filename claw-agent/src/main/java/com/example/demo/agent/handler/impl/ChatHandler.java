@@ -1,6 +1,8 @@
 package com.example.demo.agent.handler.impl;
 
 import com.example.demo.agent.AgentContext;
+import com.example.demo.agent.CapabilityPrefsStore;
+import com.example.demo.agent.capability.CapabilityIntentPolicy;
 import com.example.demo.agent.handler.MessageHandler;
 import com.example.demo.agent.handler.support.FileFlowService;
 import com.example.demo.agent.handler.support.ImageFlowService;
@@ -8,8 +10,8 @@ import com.example.demo.agent.llm.LlmService;
 import com.example.demo.agent.llm.LlmService.ChatResult;
 import com.example.demo.agent.memory.ContextMemory;
 import com.example.demo.agent.memory.MemoryService;
-import com.example.demo.agent.memory.PendingImage;
-import com.example.demo.agent.memory.VoiceReplyOptions;
+import com.example.demo.agent.memory.pending.PendingImage;
+import com.example.demo.agent.memory.pending.VoiceReplyOptions;
 import com.example.demo.agent.memory.longterm.LongTermMemoryExtractor;
 import com.example.demo.agent.memory.longterm.RememberIntentDetector;
 import com.example.demo.agent.trace.AgentTraceRecorder;
@@ -45,6 +47,7 @@ public class ChatHandler implements MessageHandler {
     private final AgentTraceRecorder traceRecorder;
     private final LongTermMemoryExtractor longTermMemoryExtractor;
     private final Executor executor;
+    private final CapabilityPrefsStore capabilityPrefsStore;
 
     public ChatHandler(LlmService llmService, MemoryService memoryService,
                        ContextMemory contextMemory,
@@ -53,7 +56,8 @@ public class ChatHandler implements MessageHandler {
                        AgentTraceRecorder traceRecorder,
                        @Value("${agent.file.max-bytes:10485760}") int maxFileBytes,
                        @Autowired(required = false) LongTermMemoryExtractor longTermMemoryExtractor,
-                       @Qualifier("messageTaskExecutor") Executor executor) {
+                       @Qualifier("messageTaskExecutor") Executor executor,
+                       CapabilityPrefsStore capabilityPrefsStore) {
         this.llmService = llmService;
         this.memoryService = memoryService;
         this.contextMemory = contextMemory;
@@ -64,6 +68,7 @@ public class ChatHandler implements MessageHandler {
         this.maxFileBytes = maxFileBytes;
         this.longTermMemoryExtractor = longTermMemoryExtractor;
         this.executor = executor;
+        this.capabilityPrefsStore = capabilityPrefsStore;
     }
 
     @Override
@@ -87,6 +92,13 @@ public class ChatHandler implements MessageHandler {
     private void handleMessage(AgentContext ctx) throws IOException {
         String userId = ctx.getFromUserId();
         String userMessage = ctx.getContent();
+
+        if (CapabilityIntentPolicy.shouldBlockDrawio(
+                userMessage, capabilityPrefsStore.getDisabledTools(userId))) {
+            traceRecorder.mark("capability-disabled-drawio");
+            ctx.reply(CapabilityIntentPolicy.drawioDisabledResponse());
+            return;
+        }
 
         if (ctx.hasImage()) { onImage(ctx, userMessage); return; }
 
@@ -250,6 +262,12 @@ public class ChatHandler implements MessageHandler {
             return;
         }
         String userId = ctx.getFromUserId();
+        VoiceReplyOptions opts = contextMemory.takeVoiceReplyOptions(userId);
+        boolean preferVoice = opts != null && opts.preferVoice();
+        Optional<VoiceProfile> voiceOverride = opts != null ? opts.voiceOverride() : Optional.empty();
+        if (contextMemory.deferReplyIfOutboundInFlight(userId, reply, preferVoice, voiceOverride)) {
+            return;
+        }
         ContextMemory.OutboundFile outFile = contextMemory.takeOutboundFile(userId);
         if (outFile != null) {
             ctx.getReplySender().sendFile(userId, outFile.bytes(), outFile.fileName(), "文件");
@@ -267,9 +285,6 @@ public class ChatHandler implements MessageHandler {
                 traceRecorder.text("image", filename);
             }
         }
-        VoiceReplyOptions opts = contextMemory.takeVoiceReplyOptions(userId);
-        boolean preferVoice = opts != null && opts.preferVoice();
-        Optional<VoiceProfile> voiceOverride = opts != null ? opts.voiceOverride() : Optional.empty();
         replyService.replyPreferringVoice(
                 userId, ctx.getReplySender(), reply, preferVoice, voiceOverride);
         log.info("└─ 回复 {} 字 | 语音={}", reply.length(), preferVoice);

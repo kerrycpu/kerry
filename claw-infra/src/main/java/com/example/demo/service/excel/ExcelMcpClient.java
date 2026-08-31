@@ -4,6 +4,7 @@ import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.mcp.client.DefaultMcpClient;
 import dev.langchain4j.mcp.client.McpClient;
 import dev.langchain4j.mcp.client.transport.stdio.StdioMcpTransport;
+import dev.langchain4j.service.tool.ToolExecutionResult;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -68,7 +69,7 @@ public class ExcelMcpClient {
                             .build())
                     .toolExecutionTimeout(callTimeout)
                     .build();
-            // 不在启动时 listTools：langchain4j 1.0.0-beta2 无法解析 excel-mcp 的现代 JSON Schema（缺 type/anyOf）
+            // 升级后可在 debug 日志调用 listTools()；启动路径仍不强制 listTools，避免 MCP 进程未装时阻塞启动
             log.info("Excel MCP 进程已启动, dataDir={}", dataDir);
         } catch (Exception e) {
             mcpClient = null;
@@ -77,13 +78,21 @@ public class ExcelMcpClient {
         }
     }
 
+    /**
+     * 调用 Excel MCP 工具。
+     *
+     * @param toolName MCP 工具名
+     * @param args     JSON 参数字符串
+     * @return 工具结果或错误提示
+     */
     public String callTool(String toolName, String args) {
         ensureStarted();
         if (mcpClient == null) return "错误：Excel MCP 未启动（需 Python 3.10+ 和 excel-mcp-server）";
         long t0 = System.nanoTime();
         try {
-            String r = mcpClient.executeTool(
+            ToolExecutionResult executed = mcpClient.executeTool(
                     ToolExecutionRequest.builder().name(toolName).arguments(args).build());
+            String r = executed.resultText();
             log.info("LATENCY stage=excel_mcp ms={} tool={}", (System.nanoTime() - t0) / 1_000_000, toolName);
             return r;
         } catch (Exception e) {

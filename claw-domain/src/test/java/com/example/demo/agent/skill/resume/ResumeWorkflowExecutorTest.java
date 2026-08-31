@@ -1,5 +1,6 @@
 package com.example.demo.agent.skill.resume;
 
+import com.example.demo.agent.handler.support.ImageFlowService;
 import com.example.demo.agent.memory.ContextMemory;
 import com.example.demo.service.file.FileExtractionService;
 import com.example.demo.service.reply.ReplySender;
@@ -26,6 +27,7 @@ class ResumeWorkflowExecutorTest {
     private FileExtractionService fileExtractionService;
     private ResumeContentExtractor extractor;
     private ResumePdfRenderer renderer;
+    private ImageFlowService imageFlowService;
     private ReplySender sender;
     private ResumeWorkflowExecutor executor;
 
@@ -35,9 +37,12 @@ class ResumeWorkflowExecutorTest {
         fileExtractionService = mock(FileExtractionService.class);
         extractor = mock(ResumeContentExtractor.class);
         renderer = mock(ResumePdfRenderer.class);
+        imageFlowService = mock(ImageFlowService.class);
         sender = mock(ReplySender.class);
         executor = new ResumeWorkflowExecutor(
-                contextMemory, fileExtractionService, extractor, renderer);
+                contextMemory, fileExtractionService, extractor, renderer, imageFlowService);
+        lenient().when(contextMemory.getResumeDraft(anyString())).thenReturn(Optional.empty());
+        lenient().when(contextMemory.getResumePhoto(anyString())).thenReturn(Optional.empty());
     }
 
     @Test
@@ -47,7 +52,7 @@ class ResumeWorkflowExecutorTest {
         when(extractor.extractAndCompact(eq("帮我做一页简历，张三，后端"), anyString()))
                 .thenReturn(Optional.of(content));
         byte[] pdf = "%PDF-fake".getBytes(StandardCharsets.UTF_8);
-        when(renderer.renderFitOnePage(any())).thenReturn(pdf);
+        when(renderer.renderFitOnePage(any(), any())).thenReturn(pdf);
         when(renderer.pageCount(pdf)).thenReturn(1);
 
         executor.handle("u1", "帮我做一页简历，张三，后端", sender);
@@ -59,6 +64,7 @@ class ResumeWorkflowExecutorTest {
         assertTrue(textCaptor.getValue().contains("原版式"));
 
         verify(contextMemory).takeOutboundFile("u1");
+        verify(contextMemory).saveResumeDraft(eq("u1"), contains("张三"));
         verify(contextMemory, never()).saveOutboundFile(anyString(), any(), anyString());
         verify(sender).sendFile(eq("u1"), eq(pdf), eq("张三-一页简历.pdf"), anyString());
         assertTrue(pdf.length >= 4);
@@ -78,11 +84,12 @@ class ResumeWorkflowExecutorTest {
 
         verify(sender).sendText(eq("u1"), contains("姓名"));
         verify(sender, never()).sendFile(anyString(), any(), anyString(), anyString());
+        verify(contextMemory, never()).saveResumeDraft(anyString(), anyString());
         verify(contextMemory, never()).saveOutboundFile(anyString(), any(), anyString());
         verify(contextMemory, never()).clearPendingFile(anyString());
         verify(renderer, never()).render(any());
         verify(renderer, never()).render(any(), anyBoolean());
-        verify(renderer, never()).renderFitOnePage(any());
+        verify(renderer, never()).renderFitOnePage(any(), any());
     }
 
     @Test
@@ -97,7 +104,7 @@ class ResumeWorkflowExecutorTest {
         when(extractor.extractAndCompact(eq("姓名李四，电话13800000000，某司工程师"), eq("压成一页")))
                 .thenReturn(Optional.of(content));
         byte[] pdf = "%PDF-2".getBytes(StandardCharsets.UTF_8);
-        when(renderer.renderFitOnePage(any())).thenReturn(pdf);
+        when(renderer.renderFitOnePage(any(), any())).thenReturn(pdf);
         when(renderer.pageCount(pdf)).thenReturn(1);
 
         executor.handle("u1", "压成一页", sender);
@@ -121,7 +128,7 @@ class ResumeWorkflowExecutorTest {
         ResumeContent content = sampleContent("柯政");
         when(extractor.extractAndCompact(eq(paste), eq(paste))).thenReturn(Optional.of(content));
         byte[] pdf = "%PDF-paste".getBytes(StandardCharsets.UTF_8);
-        when(renderer.renderFitOnePage(any())).thenReturn(pdf);
+        when(renderer.renderFitOnePage(any(), any())).thenReturn(pdf);
         when(renderer.pageCount(pdf)).thenReturn(1);
 
         executor.handle("u1", paste, sender);
@@ -148,7 +155,7 @@ class ResumeWorkflowExecutorTest {
         when(extractor.extractAndCompact(contains("柯政"), eq("压成一页"), eq(jpeg)))
                 .thenReturn(Optional.of(content));
         byte[] pdf = "%PDF-v".getBytes(StandardCharsets.UTF_8);
-        when(renderer.renderFitOnePage(any())).thenReturn(pdf);
+        when(renderer.renderFitOnePage(any(), any())).thenReturn(pdf);
         when(renderer.pageCount(pdf)).thenReturn(1);
 
         executor.handle("u1", "压成一页", sender);
@@ -176,7 +183,7 @@ class ResumeWorkflowExecutorTest {
                 .thenReturn(Optional.of(first));
 
         byte[] pdf1 = "%PDF-long".getBytes(StandardCharsets.UTF_8);
-        when(renderer.renderFitOnePage(any())).thenReturn(pdf1);
+        when(renderer.renderFitOnePage(any(), any())).thenReturn(pdf1);
         when(renderer.pageCount(pdf1)).thenReturn(2);
 
         executor.handle("u1", "超长简历内容", sender);
@@ -189,6 +196,104 @@ class ResumeWorkflowExecutorTest {
         verify(contextMemory).takeOutboundFile("u1");
         verify(contextMemory, never()).saveOutboundFile(anyString(), any(), anyString());
         verify(sender).sendFile(eq("u1"), eq(pdf1), anyString(), anyString());
+    }
+
+    @Test
+    void handle_shortEdit_usesSavedDraftNotUserMessageAlone() throws Exception {
+        ResumeContent draft = sampleContent("柯政");
+        String json = com.example.demo.service.resume.ResumeContentParser.toJson(draft);
+        when(contextMemory.getResumeDraft("u1")).thenReturn(Optional.of(json));
+        when(extractor.extractAndCompact(eq(json), eq("把专业技能分段"))).thenReturn(Optional.of(draft));
+        byte[] pdf = "%PDF-edit".getBytes(StandardCharsets.UTF_8);
+        when(renderer.renderFitOnePage(any(), any())).thenReturn(pdf);
+        when(renderer.pageCount(pdf)).thenReturn(1);
+
+        executor.handle("u1", "把专业技能分段", sender);
+
+        verify(extractor).extractAndCompact(eq(json), eq("把专业技能分段"));
+        verify(fileExtractionService, never()).extract(anyString(), any());
+        verify(sender).sendFile(eq("u1"), eq(pdf), eq("柯政-一页简历.pdf"), anyString());
+        verify(contextMemory).saveResumeDraft(eq("u1"), contains("柯政"));
+    }
+
+    @Test
+    void handle_longEditInstruction_stillUsesDraft() throws Exception {
+        ResumeContent draft = sampleContent("柯政");
+        String json = com.example.demo.service.resume.ResumeContentParser.toJson(draft);
+        String instruction = "专业技能里面的语言还没删掉，还有技术栈不要和后面的内容作为同一样式，"
+                + "要有区分，能一眼看见技术栈，在加项目介绍，在技术栈前面："
+                + "拼团：本项目是对接商城的拼团营销系统。".repeat(20);
+        assertTrue(instruction.length() > 400);
+        when(contextMemory.getResumeDraft("u1")).thenReturn(Optional.of(json));
+        when(extractor.extractAndCompact(eq(json), eq(instruction))).thenReturn(Optional.of(draft));
+        byte[] pdf = "%PDF-long-edit".getBytes(StandardCharsets.UTF_8);
+        when(renderer.renderFitOnePage(any(), any())).thenReturn(pdf);
+        when(renderer.pageCount(pdf)).thenReturn(1);
+
+        executor.handle("u1", instruction, sender);
+
+        verify(extractor).extractAndCompact(eq(json), eq(instruction));
+        verify(sender).sendFile(eq("u1"), eq(pdf), eq("柯政-一页简历.pdf"), anyString());
+    }
+
+    @Test
+    void handle_reviseExtractEmpty_keepsDraftAndDoesNotAskReupload() throws Exception {
+        ResumeContent draft = sampleContent("柯政");
+        String json = com.example.demo.service.resume.ResumeContentParser.toJson(draft);
+        when(contextMemory.getResumeDraft("u1")).thenReturn(Optional.of(json));
+        when(extractor.extractAndCompact(eq(json), anyString())).thenReturn(Optional.empty());
+
+        executor.handle("u1", "把专业技能分段", sender);
+
+        ArgumentCaptor<String> textCaptor = ArgumentCaptor.forClass(String.class);
+        verify(sender).sendText(eq("u1"), textCaptor.capture());
+        assertTrue(textCaptor.getValue().contains("上一版"));
+        assertFalse(textCaptor.getValue().contains("重新上传"));
+        verify(sender, never()).sendFile(anyString(), any(), anyString(), anyString());
+        verify(contextMemory, never()).saveResumeDraft(anyString(), anyString());
+    }
+
+    @Test
+    void handle_photoOnly_rerendersDraftWithoutLlm() throws Exception {
+        ResumeContent draft = sampleContent("柯政");
+        String json = com.example.demo.service.resume.ResumeContentParser.toJson(draft);
+        byte[] photo = new byte[]{(byte) 0xFF, (byte) 0xD8, 1, 2, 3};
+        when(contextMemory.getResumeDraft("u1")).thenReturn(Optional.of(json));
+        when(contextMemory.hasPendingFile("u1")).thenReturn(false);
+        when(imageFlowService.peekLastImageBytes("u1")).thenReturn(photo);
+        byte[] pdf = "%PDF-photo".getBytes(StandardCharsets.UTF_8);
+        when(renderer.renderFitOnePage(any(), eq(photo))).thenReturn(pdf);
+        when(renderer.pageCount(pdf)).thenReturn(1);
+
+        executor.handle("u1", "用户发送了一张图片，视觉描述：证件照\n\n用户问题：请描述这张图片", sender);
+
+        verify(extractor, never()).extractAndCompact(anyString(), anyString());
+        verify(contextMemory).saveResumePhoto("u1", photo);
+        verify(imageFlowService).takeLastImageBytes("u1");
+        verify(sender).sendFile(eq("u1"), eq(pdf), eq("柯政-一页简历.pdf"), anyString());
+        verify(contextMemory).saveResumeDraft(eq("u1"), contains("柯政"));
+    }
+
+    @Test
+    void handle_pendingPdfAndCachedPhoto_embedsPhotoEvenWithoutGenerateVerb() throws Exception {
+        when(contextMemory.hasPendingFile("u1")).thenReturn(true);
+        when(contextMemory.getPendingFileBytes("u1")).thenReturn(new byte[]{1, 2, 3});
+        when(contextMemory.getPendingFileName("u1")).thenReturn("柯政简历.pdf");
+        when(fileExtractionService.extract("柯政简历.pdf", new byte[]{1, 2, 3}))
+                .thenReturn("姓名柯政，电话13800000000");
+        ResumeContent content = sampleContent("柯政");
+        when(extractor.extractAndCompact(contains("柯政"), anyString())).thenReturn(Optional.of(content));
+        byte[] photo = new byte[]{(byte) 0xFF, (byte) 0xD8, 4, 5};
+        when(imageFlowService.peekLastImageBytes("u1")).thenReturn(photo);
+        byte[] pdf = "%PDF-both".getBytes(StandardCharsets.UTF_8);
+        when(renderer.renderFitOnePage(any(), eq(photo))).thenReturn(pdf);
+        when(renderer.pageCount(pdf)).thenReturn(1);
+
+        executor.handle("u1", "用户发送了一个文件（柯政简历.pdf）。请总结这个文件的内容", sender);
+
+        verify(renderer).renderFitOnePage(any(), eq(photo));
+        verify(contextMemory).saveResumePhoto("u1", photo);
+        verify(sender).sendFile(eq("u1"), eq(pdf), eq("柯政-一页简历.pdf"), anyString());
     }
 
     @Test

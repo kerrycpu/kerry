@@ -1,6 +1,6 @@
 package com.example.demo;
 
-import com.example.demo.agent.memory.ConversationRepository;
+import com.example.demo.agent.memory.conversation.ConversationRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.TestPropertySource;

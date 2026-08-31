@@ -1,7 +1,7 @@
 package com.example.demo.agent.skill.mcdonalds;
 
 import com.example.demo.agent.memory.ContextMemory;
-import com.example.demo.agent.memory.McDonaldsOrderRecord;
+import com.example.demo.agent.memory.workflow.McDonaldsOrderRecord;
 import com.example.demo.agent.memory.McDonaldsUserBindingStore;
 import com.example.demo.agent.routing.AgentRoute;
 import com.example.demo.agent.routing.AgentSuspendStack;

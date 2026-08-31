@@ -26,7 +26,7 @@ import java.util.List;
  * 将 {@link ResumeContent} 套入 classic-single 印刷风模板并渲染为 PDF 字节。
  *
  * <p>校招实习常见顺序：教育背景（含证书/荣誉）→ 专业技能 → 实习 → 项目。
- * 大姓名、联系方式一行、蓝圆形图标分区、日期右对齐。使用 openhtmltopdf（PDFBox 后端）；
+ * 大姓名、联系方式一行、可选右上角证件照、蓝圆形图标分区、日期右对齐。使用 openhtmltopdf（PDFBox 后端）；
  * 中文字体优先 classpath {@code resume/fonts/}，否则回退本机常见中文字体。另注册西文/数字字体，
  * 避免黑体子集不含 ASCII 数字导致电话、日期空白。</p>
  */
@@ -48,6 +48,11 @@ public class ResumePdfRenderer {
     private static final String FONTS_CLASSPATH_DIR = "resume/fonts/";
     /** 正常一页简历的默认正文字号（约 Word 五号）。 */
     static final String DEFAULT_BASE_FONT = "11pt";
+    /** 达到此长度视为分类说明，独立成行；更短且无冒号视为关键词，可用顿号并排。 */
+    static final int MIN_STACKED_SKILL_CHARS = 16;
+    /** 分类之间的分隔：句号+顿号、分号、顿号后接「熟悉/了解…」，不必带「Java：」。 */
+    private static final String SKILL_CATEGORY_SPLIT =
+            "。\\s*、\\s*|；\\s*|、\\s*(?=熟悉|了解|掌握|具备|能够)|(?<=。)\\s*(?=\\S{1,16}[：:])";
 
     private static final String[] CLASSPATH_FONT_CANDIDATES = {
             "NotoSansSC-Regular.ttf",
@@ -151,10 +156,21 @@ public class ResumePdfRenderer {
      * @return PDF 文件字节
      */
     public byte[] renderFitOnePage(ResumeContent content) {
+        return renderFitOnePage(content, null);
+    }
+
+    /**
+     * 保留全部要点并尽量收进一页；有证件照时嵌在右上角。
+     *
+     * @param content 已结构化的简历内容（须含姓名）
+     * @param photo   用户证件照原始字节；可为 null
+     * @return PDF 文件字节
+     */
+    public byte[] renderFitOnePage(ResumeContent content, byte[] photo) {
         String[] fonts = {"12pt", "11.5pt", "11pt", "10.5pt", "10pt", "9.5pt", "9pt"};
         byte[] pdf = new byte[0];
         for (String font : fonts) {
-            pdf = render(content, "", font);
+            pdf = render(content, "", font, photo);
             int pages = pageCount(pdf);
             log.info("简历排版 baseFont={} pages={} contentBottomPt={}",
                     font, pages, contentBottomPt(pdf));
@@ -176,11 +192,26 @@ public class ResumePdfRenderer {
      * @throws IllegalStateException    无可用中文字体或渲染失败
      */
     public byte[] render(ResumeContent content, String bodyClass, String baseFont) {
+        return render(content, bodyClass, baseFont, null);
+    }
+
+    /**
+     * 将简历内容渲染为 PDF，并可嵌入右上角证件照。
+     *
+     * @param content   已结构化的简历内容（须含姓名）
+     * @param bodyClass 模板 body class；可为空
+     * @param baseFont  CSS 基准字号，如 {@code 10.5pt}
+     * @param photo     证件照原始字节；可为 null
+     * @return PDF 文件字节；以 {@code %PDF} 开头
+     * @throws IllegalArgumentException content 或姓名无效
+     * @throws IllegalStateException    无可用中文字体或渲染失败
+     */
+    public byte[] render(ResumeContent content, String bodyClass, String baseFont, byte[] photo) {
         if (content == null || content.basics() == null
                 || content.basics().name() == null || content.basics().name().isBlank()) {
             throw new IllegalArgumentException("简历内容缺少姓名");
         }
-        String html = fillTemplate(content, bodyClass, baseFont);
+        String html = fillTemplate(content, bodyClass, baseFont, photo);
         FontResource cjk = resolveFont();
         FontResource cjkBold = resolveCjkBoldFont();
         FontResource latin = resolveLatinFont();
@@ -363,12 +394,25 @@ public class ResumePdfRenderer {
      * @return 填好占位符的 HTML
      */
     String fillTemplate(ResumeContent content, String bodyClass, String baseFont) {
+        return fillTemplate(content, bodyClass, baseFont, null);
+    }
+
+    /**
+     * 将内容填入 HTML 模板，可选右上角证件照。
+     *
+     * @param content   已校验的简历内容
+     * @param bodyClass body class
+     * @param baseFont  基准字号，如 {@code 10.5pt}
+     * @param photo     证件照原始字节；可为 null
+     * @return 填好占位符的 HTML
+     */
+    String fillTemplate(ResumeContent content, String bodyClass, String baseFont, byte[] photo) {
         ResumeContent.Basics b = content.basics();
         List<String> techTerms = ResumeTechEmphasis.termsFrom(content.skills());
         String education = buildEducation(
                 content.education(), content.certificates(), content.awards(), techTerms);
-        String skills = buildProfessionalSkills(content.skills(), content.languages(), techTerms);
-        String other = buildOther(content.hobbies());
+        String skills = buildProfessionalSkills(content.skills(), techTerms);
+        String other = buildOther(content.hobbies(), content.languages());
         return templateHtml
                 .replace("{{BASE_FONT}}", baseFont == null || baseFont.isBlank() ? DEFAULT_BASE_FONT : baseFont)
                 .replace("{{COMPACT_CLASS}}", bodyClass == null ? "" : bodyClass)
@@ -376,6 +420,7 @@ public class ResumePdfRenderer {
                 .replace("{{CONTACT}}", buildContact(b))
                 .replace("{{TAGLINE_BLOCK}}", buildStatusBlock(b))
                 .replace("{{PROFILE_BLOCK}}", "")
+                .replace("{{PHOTO_BLOCK}}", buildPhotoBlock(photo))
                 .replace("{{EDUCATION_SECTION}}", education)
                 .replace("{{SKILLS_SECTION}}", skills)
                 .replace("{{INTERNSHIP_SECTION}}",
@@ -385,6 +430,18 @@ public class ResumePdfRenderer {
                 .replace("{{PROJECTS_SECTION}}", buildProjects(content.projects(), techTerms))
                 .replace("{{SUMMARY_SECTION}}", buildSummary(b.summary(), techTerms))
                 .replace("{{OTHER_SECTION}}", other);
+    }
+
+    /**
+     * 生成右上角证件照 HTML；无法解码时留空。
+     *
+     * @param photo 原始图片字节；可为 null
+     * @return {@code <div class="photo">...} 或空串
+     */
+    static String buildPhotoBlock(byte[] photo) {
+        return ResumePhotoEmbed.toJpegDataUri(photo)
+                .map(uri -> "<div class=\"photo\"><img src=\"" + uri + "\" width=\"76\" height=\"102\" alt=\"\"/></div>")
+                .orElse("");
     }
 
     private static String buildContact(ResumeContent.Basics b) {
@@ -484,7 +541,7 @@ public class ResumePdfRenderer {
                 if (notBlank(sub)) {
                     body.append("<p class=\"item-sub\">").append(pdfText(sub)).append("</p>");
                 }
-                body.append(bullets(e.bullets(), techTerms)).append("</div>");
+                body.append(bullets(educationBullets(e.bullets()), techTerms)).append("</div>");
             }
         }
         appendKv(body, "证书", certificates);
@@ -519,30 +576,160 @@ public class ResumePdfRenderer {
         }
         StringBuilder body = new StringBuilder();
         for (ResumeContent.Project p : list) {
+            ResumeProjectLayout.Blocks blocks = ResumeProjectLayout.split(p);
             body.append("<div class=\"item\">")
-                    .append(itemHead(p.name(), p.time(), techTerms))
-                    .append(bullets(p.bullets(), techTerms))
-                    .append("</div>");
+                    .append(itemHead(p.name(), p.time(), techTerms));
+            if (notBlank(blocks.techStack())) {
+                body.append("<p class=\"project-stack\"><span class=\"kv-label\">技术栈</span>：")
+                        .append(pdfRich(blocks.techStack(), techTerms))
+                        .append("</p>");
+            }
+            if (notBlank(blocks.summary())) {
+                body.append("<p class=\"project-intro\"><span class=\"kv-label\">项目介绍</span>：")
+                        .append(pdfRich(blocks.summary(), techTerms))
+                        .append("</p>");
+            }
+            body.append(bullets(blocks.bullets(), techTerms)).append("</div>");
         }
         return section("项", "项目经历", body.toString());
     }
 
-    private static String buildProfessionalSkills(
-            List<String> skills, List<String> languages, List<String> techTerms) {
+    private static String buildProfessionalSkills(List<String> skills, List<String> techTerms) {
         StringBuilder body = new StringBuilder();
-        String joined = joinList(skills);
-        if (notBlank(joined)) {
-            body.append("<p class=\"kv\">").append(pdfRich(joined, techTerms)).append("</p>");
+        List<String> lines = new ArrayList<>();
+        for (String line : expandSkillLines(skills)) {
+            if (ResumeProjectLayout.isLanguageSkillLine(line)) {
+                continue;
+            }
+            lines.add(line);
         }
-        appendKv(body, "语言", languages);
+        if (shouldStackSkillLines(lines)) {
+            for (String line : lines) {
+                body.append("<p class=\"kv\">").append(pdfRich(line, techTerms)).append("</p>");
+            }
+        } else {
+            String joined = String.join("、", lines);
+            if (notBlank(joined)) {
+                body.append("<p class=\"kv\">").append(pdfRich(joined, techTerms)).append("</p>");
+            }
+        }
         if (body.isEmpty()) {
             return "";
         }
         return section("技", "专业技能", body.toString());
     }
 
-    private static String buildOther(List<String> hobbies) {
+    /**
+     * 将技能数组拆成可独立成行的条目。
+     *
+     * <p>分类描述一行一条；被顿号误拼的长句也会拆开。不必带「Java：」才分段。</p>
+     *
+     * @param skills 抽取结果；可为 null
+     * @return 非空技能行
+     */
+    static List<String> expandSkillLines(List<String> skills) {
+        List<String> lines = new ArrayList<>();
+        if (skills == null) {
+            return lines;
+        }
+        for (String raw : skills) {
+            if (!notBlank(raw)) {
+                continue;
+            }
+            for (String part : raw.trim().split(SKILL_CATEGORY_SPLIT)) {
+                if (!notBlank(part)) {
+                    continue;
+                }
+                lines.addAll(splitLongDunhaoClauses(part.trim()));
+            }
+        }
+        return lines;
+    }
+
+    /**
+     * 仅当顿号两侧都是长说明（不是 Java、Spring 这种关键词）时拆成多行。
+     *
+     * @param part 一段技能文本
+     * @return 拆开后的行；不够长则原样一条
+     */
+    static List<String> splitLongDunhaoClauses(String part) {
+        String[] bits = part.split("、");
+        if (bits.length < 2) {
+            return List.of(part);
+        }
+        for (String bit : bits) {
+            if (bit.trim().length() < MIN_STACKED_SKILL_CHARS) {
+                return List.of(part);
+            }
+        }
+        List<String> out = new ArrayList<>();
+        for (String bit : bits) {
+            String line = bit.trim();
+            if (notBlank(line)) {
+                out.add(line);
+            }
+        }
+        return out.isEmpty() ? List.of(part) : out;
+    }
+
+    /**
+     * 长说明各占一行；全部是短关键词时才用顿号挤成一段。
+     *
+     * @param lines 已拆开的技能行
+     * @return 应分行排版时 true
+     */
+    static boolean shouldStackSkillLines(List<String> lines) {
+        if (lines == null || lines.isEmpty()) {
+            return false;
+        }
+        for (String line : lines) {
+            if (!isCompactSkillKeyword(line)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isCompactSkillKeyword(String line) {
+        return line.length() <= MIN_STACKED_SKILL_CHARS - 1
+                && !line.contains("：")
+                && !line.contains(":");
+    }
+
+    /**
+     * 教育栏只保留课程/成绩类要点，去掉误塞进来的技能、证书。
+     *
+     * @param items 教育 bullets；可为 null
+     * @return 过滤后的要点
+     */
+    static List<String> educationBullets(List<String> items) {
+        if (items == null || items.isEmpty()) {
+            return List.of();
+        }
+        List<String> kept = new ArrayList<>();
+        for (String item : items) {
+            if (!notBlank(item) || isEducationForeignBullet(item)) {
+                continue;
+            }
+            kept.add(item);
+        }
+        return kept;
+    }
+
+    private static boolean isEducationForeignBullet(String item) {
+        String t = item.trim();
+        return t.startsWith("专业技能")
+                || t.startsWith("证书")
+                || t.startsWith("语言")
+                || t.startsWith("荣誉")
+                || t.startsWith("爱好")
+                || t.startsWith("技能：")
+                || t.startsWith("技能:");
+    }
+
+    private static String buildOther(List<String> hobbies, List<String> languages) {
         StringBuilder body = new StringBuilder();
+        appendKv(body, "语言", languages);
         appendKv(body, "爱好", hobbies);
         if (body.isEmpty()) {
             return "";

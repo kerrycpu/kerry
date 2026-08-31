@@ -183,24 +183,43 @@ public record ResumeContent(
     /**
      * 项目经历。
      *
-     * @param name    项目名
-     * @param time    时间段
-     * @param bullets 要点
+     * @param name      项目名
+     * @param time      时间段
+     * @param summary   项目简介（一两句，非成果要点）
+     * @param techStack 技术栈一行，如 {@code Java 21 / Spring Boot / Redis}
+     * @param bullets   成果要点（不要再写技术栈/简介）
      */
     public record Project(
             String name,
             String time,
+            String summary,
+            String techStack,
             List<String> bullets) {
 
         /**
-         * @param name    项目名
-         * @param time    时间
-         * @param bullets 要点
+         * @param name      项目名
+         * @param time      时间
+         * @param summary   简介
+         * @param techStack 技术栈
+         * @param bullets   要点
          */
         public Project {
             name = name == null ? "" : name;
             time = time == null ? "" : time;
+            summary = summary == null ? "" : summary;
+            techStack = techStack == null ? "" : techStack;
             bullets = bullets == null ? List.of() : List.copyOf(bullets);
+        }
+
+        /**
+         * 仅要点时的简写，简介与技术栈为空。
+         *
+         * @param name    项目名
+         * @param time    时间
+         * @param bullets 要点
+         */
+        public Project(String name, String time, List<String> bullets) {
+            this(name, time, "", "", bullets);
         }
     }
 }

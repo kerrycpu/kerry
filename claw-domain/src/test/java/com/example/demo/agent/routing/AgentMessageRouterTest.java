@@ -3,18 +3,20 @@ package com.example.demo.agent.routing;
 import com.example.demo.agent.llm.LlmClient;
 import com.example.demo.agent.llm.LlmClient.LlmResponse;
 import com.example.demo.agent.memory.ContextMemory;
-import com.example.demo.agent.memory.DidiOrderRecord;
+import com.example.demo.agent.memory.workflow.DidiOrderRecord;
 import com.example.demo.agent.memory.McDonaldsUserBindingStore;
 import com.example.demo.agent.routing.contributor.DidiRouteContributor;
 import com.example.demo.agent.routing.contributor.McDonaldsRouteContributor;
+import com.example.demo.agent.routing.contributor.ResumeRouteContributor;
 import com.example.demo.agent.routing.contributor.TravelRouteContributor;
+import com.example.demo.agent.skill.resume.ResumeWorkflowGraph;
 import com.example.demo.agent.skill.SkillContext;
 import com.example.demo.agent.skill.SkillExecutor;
 import com.example.demo.agent.skill.didi.DidiRideSessionStore;
-import com.example.demo.agent.skill.didi.DidiSkillExecutor;
+import com.example.demo.agent.skill.didi.DidiWorkflowGraph;
 import com.example.demo.agent.skill.mcdonalds.McDonaldsSession;
 import com.example.demo.agent.skill.mcdonalds.McDonaldsSessionStore;
-import com.example.demo.agent.skill.mcdonalds.McDonaldsSkillExecutor;
+import com.example.demo.agent.skill.mcdonalds.McDonaldsWorkflowGraph;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.ObjectMapper;
@@ -51,21 +53,21 @@ class AgentMessageRouterTest {
         when(mcdBindingStore.isBound(anyString())).thenReturn(true);
         contextMemory = new ContextMemory(clock, java.time.Duration.ofHours(2), 1000);
         skillExecutor = mock(SkillExecutor.class);
-        DidiSkillExecutor didiSkillExecutor = mock(DidiSkillExecutor.class);
-        McDonaldsSkillExecutor mcdSkillExecutor = mock(McDonaldsSkillExecutor.class);
 
         DidiRouteContributor didiContributor = new DidiRouteContributor(
-                didiSessionStore, didiSkillExecutor, contextMemory);
+                didiSessionStore, mock(DidiWorkflowGraph.class), contextMemory);
         TravelRouteContributor travelContributor = new TravelRouteContributor(
                 skillExecutor,
                 mock(com.example.demo.agent.skill.travel.TravelTaskStore.class),
                 mock(com.example.demo.agent.skill.travel.TravelCapabilityExecutor.class),
                 true);
         McDonaldsRouteContributor mcdContributor = new McDonaldsRouteContributor(
-                mcdSessionStore, mcdSkillExecutor, mcdBindingStore, contextMemory);
+                mcdSessionStore, mock(McDonaldsWorkflowGraph.class), mcdBindingStore, contextMemory);
+        ResumeRouteContributor resumeContributor = new ResumeRouteContributor(
+                mock(ResumeWorkflowGraph.class), contextMemory);
 
         router = new AgentMessageRouter(llmClient, new ObjectMapper(),
-                List.of(mcdContributor, travelContributor, didiContributor));
+                List.of(mcdContributor, travelContributor, didiContributor, resumeContributor));
     }
 
     private void stubLlm(String json) {
@@ -542,6 +544,33 @@ class AgentMessageRouterTest {
 
         assertEquals(AgentRoute.CHAT, decision.route());
         assertTrue(decision.clearMcdSession());
+        verify(llmClient).call(anyString());
+    }
+
+    @Test
+    void route_pastedResumeWithOrderStatus_entersResumeNotMcdonalds() {
+        when(skillExecutor.getPendingSnapshot("u1")).thenReturn(Optional.empty());
+        String paste = "帮我生成一页版的简历，这是简历内容：柯政\n"
+                + "实现订单状态更新、拼团进度统计\n针对打车、点餐等强流程业务\n"
+                + "教育经历 南京工业大学\n项目经历 拼团营销";
+
+        RouteDecision decision = router.route("u1", paste);
+
+        assertEquals(AgentRoute.RESUME, decision.route());
+        verifyNoInteractions(llmClient);
+    }
+
+    @Test
+    void route_resumeViaLlm_parsesResumeRoute() {
+        when(skillExecutor.getPendingSnapshot("u1")).thenReturn(Optional.empty());
+        stubLlm("""
+                {"route":"resume","clear_travel_pending":false,"clear_didi_session":false,
+                "clear_mcd_session":false,"didi_intent":"none","mcd_intent":"none",
+                "origin":"","destination":"","city":"","order_id":""}""");
+
+        RouteDecision decision = router.route("u1", "整理我的求职材料成 PDF");
+
+        assertEquals(AgentRoute.RESUME, decision.route());
         verify(llmClient).call(anyString());
     }
 

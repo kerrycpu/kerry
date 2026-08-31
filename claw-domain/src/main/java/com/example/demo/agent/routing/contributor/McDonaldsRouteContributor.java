@@ -13,7 +13,7 @@ import com.example.demo.agent.routing.SkillStepCard;
 import com.example.demo.agent.skill.mcdonalds.McDonaldsIntent;
 import com.example.demo.agent.skill.mcdonalds.McDonaldsSession;
 import com.example.demo.agent.skill.mcdonalds.McDonaldsSessionStore;
-import com.example.demo.agent.skill.mcdonalds.McDonaldsSkillExecutor;
+import com.example.demo.agent.skill.mcdonalds.McDonaldsWorkflowGraph;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
@@ -32,23 +32,23 @@ import java.util.Optional;
 public class McDonaldsRouteContributor implements SkillRouteContributor {
 
     private final McDonaldsSessionStore mcdSessionStore;
-    private final McDonaldsSkillExecutor mcdSkillExecutor;
+    private final McDonaldsWorkflowGraph mcdWorkflowGraph;
     private final McDonaldsUserBindingStore bindingStore;
     private final ContextMemory contextMemory;
 
     /**
      * @param mcdSessionStore  麦当劳会话
-     * @param mcdSkillExecutor 麦当劳执行器
+     * @param mcdWorkflowGraph 麦当劳 Workflow 图
      * @param bindingStore     用户绑定
      * @param contextMemory    session 订单记忆
      */
     public McDonaldsRouteContributor(
             McDonaldsSessionStore mcdSessionStore,
-            McDonaldsSkillExecutor mcdSkillExecutor,
+            McDonaldsWorkflowGraph mcdWorkflowGraph,
             McDonaldsUserBindingStore bindingStore,
             ContextMemory contextMemory) {
         this.mcdSessionStore = mcdSessionStore;
-        this.mcdSkillExecutor = mcdSkillExecutor;
+        this.mcdWorkflowGraph = mcdWorkflowGraph;
         this.bindingStore = bindingStore;
         this.contextMemory = contextMemory;
     }
@@ -195,8 +195,7 @@ public class McDonaldsRouteContributor implements SkillRouteContributor {
     public boolean dispatch(String userId, String text, ReplySender sender, RouteDecision decision)
             throws IOException {
         return switch (decision.route()) {
-            case CONTINUE_MCDONALDS -> mcdSkillExecutor.handleActiveSession(userId, text, sender);
-            case MCDONALDS -> mcdSkillExecutor.handleRouted(userId, text, sender, decision);
+            case CONTINUE_MCDONALDS, MCDONALDS -> mcdWorkflowGraph.invoke(userId, text, sender, decision);
             default -> false;
         };
     }
